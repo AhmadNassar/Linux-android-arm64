@@ -30,7 +30,8 @@ assert 'HOOK_ENTRY("taskstats_exit", taskstats_exit_hook_work)' in main
 for symbol in ('arm64_force_sig_fault', 'do_group_exit', 'do_exit'):
     assert 'HOOK_ENTRY("' + symbol + '"' in main, symbol
 assert '-march=armv8.6' not in code('lsdriver/Makefile')
-assert 'kernel_render/cpu/cpu_render.o' in code('lsdriver/Makefile')
+for name in ('cpu_render', 'drm_cpu_render', 'cpu_raster'):
+    assert f'kernel_render/cpu/{name}.o' not in code('lsdriver/Makefile')
 assert 'SGAME_READ_NC ?= 0' in code('lsdriver/Makefile')
 assert 'SGAME_UNAVAILABLE_PTEDBG_H' not in code('lsdriver/arm64_ptedbg.h')
 breakpoints = code('lsdriver/break_point.h')

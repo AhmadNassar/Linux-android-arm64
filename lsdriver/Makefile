@@ -7,9 +7,6 @@ lsdriver-y := lsdriver_main.o \
               sgame_simulation/memory.o \
               sgame_simulation/kgsl.o \
               sgame_simulation/symbols.o \
-		      kernel_render/cpu/cpu_render.o \
-		      kernel_render/cpu/drm_cpu_render.o \
-		      kernel_render/cpu/cpu_raster.o \
 			  arm64_encode/arm64_encode.o \
 			  arm64_decode/arm64_decode.o \
 			  arm64_decode/arm64_decode_immediate.o \
@@ -112,10 +109,6 @@ ccflags-y += -foptimize-sibling-calls
 # -mbranch-protection=standard  PAC 和 BTI 都开启
 # -mbranch-protection=none      PAC 和 BTI 都关闭
 
-# 仅关闭返回地址 PAC，保留 BTI；覆盖 Kbuild 继承的 pac-ret 分支保护模式。
-# 原因是部分设备如oppo find x9 pro使用漏洞解锁root权限
-# 不知道是那个函数的返回地址、栈指针或栈内容被漏洞修改
-# 然后autiasp 验证失败，LR 会变成无效地址，随后 ret 跳转异常，导致 kernel panic, panic原因变成普通的空指针访问
 # Inherit target Kbuild PAC/BTI/SCS settings; explicit ISA stays local to asm.
 
 

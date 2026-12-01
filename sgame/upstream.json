@@ -1,14 +1,14 @@
 {
   "upstream_repository": "https://github.com/lsnbm/Linux-android-arm64",
-  "upstream_commit": "0a33fa0ef468873a2c94b2876eb88a6dfb482ec9",
+  "upstream_commit": "b1269c2d30253b60a5c016550c941063c94cd7ce",
   "project_import_commit": "79bf279",
   "old_archive_commit": "4eb532cb5163a204f54e0f5f0ba0b9edf3e2aed8",
   "preserved_upstream_sha256": {
     "android/jni/driver/driver.h": "a3e8cf87b4cc1730232bbf71dea6db1c608fa859783c67389b8673f50ef2b25b",
     "android/jni/driver/driver_loader.h": "2af0ee64637c12f167b69e84e41d205240f88d611ecc060cba040ac9802bb382",
     "lsdriver/io_version/io_struct.h": "ab71daa033cab06d84134671789ed01cf23086b71871dd934484a5dffc6c0ee4",
-    "lsdriver/io_version/version.h": "1a998bebeafabc52ed8c7eb5649fcea61590a53d51029283d5416f58471afd7a",
-    "lsdriver/hide_task.h": "c837cf314e71e5eb03a41c81fe8c22eff2fb5a4fcc6cf373a70c07cc64d71040",
+    "lsdriver/io_version/version.h": "5b2d67cc7984349eb271195c721d6ac1d093457583e9ac0e75c223917c70f97d",
+    "lsdriver/hide_task.h": "b856fb1300d321da985d422ee29dec239c1c4111cf6a95acc9c1fc0cc8917522",
     "lsdriver/hide_kgsl.h": "7768d079f260cbbcf4f7fd4f3917b0cc8f837ce54cb035c10329c1cba090457c",
     "lsdriver/hide_proc.h": "bcbf8126e8115ff85f36ada0ceb6c961417e5805c0b1932554b4d311a24f96de",
     "lsdriver/arm64_ptedbg.h": "57a5519205a9720878d880faab929b04982a17ba5e72fcd70542c503a1a1fe88"
@@ -17,8 +17,9 @@
     "lsdriver/arm64_ptedbg-20260822-000439.h": "Prepare/publish before arming; serialize exception shadow reads with teardown; use mmap trylock and session generation for exception rollback",
     "lsdriver/lsdriver.c": "Retain project Swap/simulation dispatch, serialized reference ownership and deferred exit cleanup; integrate upstream client diagnostics and signal tracing while preserving existing exception hooks.",
     "lsdriver/arm64_dptdbg.h": "Retain project page-table allocation provenance and 5.10 compatibility with upstream locking and CFI fixes.",
-    "lsdriver/arm64_stepdbg.h": "Retain native step hooks on 5.10 through 6.12; adapt 6.18 direct EL0 step dispatch while preserving native uprobe precedence, thread scopes, replay filtering and teardown."
+    "lsdriver/arm64_stepdbg.h": "Retain native step hooks on 5.10 through 6.12; adapt 6.18 direct EL0 step dispatch while preserving native uprobe precedence, thread scopes, replay filtering and teardown.",
+    "lsdriver/Makefile": "Retain project simulation objects and target Kbuild PAC/BTI/SCS settings; follow upstream removal of CPU rendering object links."
   },
-  "previous_upstream_commit": "df4ef96c90365c0ba7e638a8b7fadbe245c701f4",
+  "previous_upstream_commit": "0a33fa0ef468873a2c94b2876eb88a6dfb482ec9",
   "cpu_render": "disabled-upstream"
 }

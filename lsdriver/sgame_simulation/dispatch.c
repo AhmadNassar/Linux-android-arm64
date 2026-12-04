@@ -7,7 +7,7 @@
 #include "internal.h"
 
 int sgame_sim_dispatch(void *buffer, size_t buffer_bytes,
-                       const void *extra, size_t extra_bytes)
+                       void *extra, size_t extra_bytes)
 {
     struct sgame_sim_packet local;
     uint32_t bytes;
@@ -22,7 +22,7 @@ int sgame_sim_dispatch(void *buffer, size_t buffer_bytes,
     if (local.header.reserved)
         return -EINVAL;
     bytes = sgame_sim_payload_bytes(local.header.command);
-    if (!bytes)
+    if (!bytes && local.header.command != UDP_IOC_STOP)
         return -ENOTTY;
     if (local.header.payload_bytes != bytes ||
         buffer_bytes - sizeof(local.header) < bytes)
@@ -68,6 +68,21 @@ int sgame_sim_dispatch(void *buffer, size_t buffer_bytes,
 #undef SGAME_SIM_DISPATCH
     case DFM_IOCTL_KGSL_QUERY:
         ret = sgame_sim_kgsl_query(&local.payload.kgsl, excluded);
+        break;
+    case UDP_IOC_INIT:
+        ret = sgame_sim_udp_init(&local.payload.udp_init);
+        break;
+    case UDP_IOC_BIND_FD:
+        ret = sgame_sim_udp_bind_fd(&local.payload.udp_bind_fd);
+        break;
+    case UDP_IOC_READ:
+        ret = sgame_sim_udp_read(&local.payload.udp_read, extra, extra_bytes);
+        break;
+    case UDP_IOC_READ_V2:
+        ret = sgame_sim_udp_read_v2(&local.payload.udp_read_v2, extra, extra_bytes);
+        break;
+    case UDP_IOC_STOP:
+        ret = sgame_sim_udp_stop();
         break;
     default:
         ret = -ENOTTY;

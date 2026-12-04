@@ -1,5 +1,5 @@
 {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "abi_version": 1,
   "repository": "https://github.com/enenH/enkernel",
   "commit": "1c3eb28b4cae3302714d96716aab55bcaf331fc6",
@@ -18,7 +18,8 @@
     "thread signal state",
     "target PID/FD KGSL validate, syncsource peek, GPUOBJ_INFO",
     "target process start_boottime identity",
-    "one-reference target memfd read8 and AArch64 stat"
+    "one-reference target memfd read8 and AArch64 stat",
+    "IPv4 UDP downlink capture, exact target PID/FD binding and versioned 32-packet batches"
   ],
   "transport": "existing lsdriver shared request; original headers unchanged",
   "target_kernel": "6.1.138",
@@ -87,5 +88,25 @@
   "target_android_5_10_kmi": {
     "android12": 9,
     "android13": 4
+  },
+  "udp_capture": {
+    "repository": "https://github.com/enenH/enkernel",
+    "commit": "b443a7d960e8256d7e101dd5760bba564df6036d",
+    "source_files": [
+      "udp_capture.c",
+      "udp_capture.h",
+      "abi.h"
+    ],
+    "ring_packets": 256,
+    "max_read_packets": 32,
+    "max_payload_bytes": 2048,
+    "probe": "udp_queue_rcv_one_skb",
+    "transport": "Original UDP command tags/layouts; buf=0 and complete packet batches in mapped vmem_info scratch",
+    "adaptations": [
+      "Typed private requests and kernel-mapped output replace copy_from_user/copy_to_user in the existing dispatch kthread.",
+      "Target-file references use task/files locks instead of unexported fget_task; exported sock_from_file uses the native 5.10 or 5.15+ signature with CFI preserved.",
+      "Kernel UID values are compared directly in the initial namespace, avoiding unexported overflow UID dependencies on 5.10.",
+      "Client detach stops capture and releases PID/socket references; module shutdown also frees the packet pool and staging area."
+    ]
   }
 }

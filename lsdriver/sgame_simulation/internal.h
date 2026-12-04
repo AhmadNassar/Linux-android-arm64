@@ -2,6 +2,7 @@
 #define SGAME_SIM_INTERNAL_H
 
 #include "abi.h"
+#include "udp_capture.h"
 
 #ifdef __KERNEL__
 #include <linux/stddef.h>
@@ -22,6 +23,6 @@ int sgame_sim_symbol_span(unsigned long addr, unsigned long *size,
 
 /* Called while the existing session mutex owns the mapped request. */
 int sgame_sim_dispatch(void *buffer, size_t buffer_bytes,
-                       const void *extra, size_t extra_bytes);
+                       void *extra, size_t extra_bytes);
 
 #endif

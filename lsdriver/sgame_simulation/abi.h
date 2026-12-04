@@ -2,12 +2,13 @@
 #define SGAME_SIM_ABI_H
 
 #include "upstream_abi.h"
+#include "udp_abi.h"
 #ifdef __KERNEL__
 #include "../sgame_read_mode.h"
 #endif
 
-#define SGAME_SIM_VERSION "1.1.0"
-#define SGAME_SIM_VERSION_CODE 0x00010100U
+#define SGAME_SIM_VERSION "1.2.0"
+#define SGAME_SIM_VERSION_CODE 0x00010200U
 #define SGAME_SIM_ABI_VERSION 1U
 #define SGAME_SIM_REQUEST_OP 0x53494dU /* SIM; outside the author's operation IDs */
 #define SGAME_SIM_SHARED_ADDRESS 0x2025827000ULL
@@ -20,7 +21,7 @@
 #ifndef SGAME_READ_NC
 #define SGAME_READ_NC 0
 #endif
-#define SGAME_SIM_EXTRA_BYTES (DFM_KGSL_QUERY_MAX_EXCLUDED_IDS * 4U)
+#define SGAME_SIM_EXTRA_BYTES (UDP_CAP_READ_MAX * sizeof(struct udp_cap_packet))
 
 #define SGAME_SIM_CAP_PROCESS       (1ULL << 0)
 #define SGAME_SIM_CAP_MODULE        (1ULL << 1)
@@ -37,7 +38,10 @@
 #define SGAME_SIM_CAP_PROCESS_STATE (1ULL << 12)
 #define SGAME_SIM_CAP_FILE_READ8    (1ULL << 13)
 #define SGAME_SIM_CAP_FILE_STAT     (1ULL << 14)
-#define SGAME_SIM_CAP_ALL           ((1ULL << 15) - 1ULL)
+#define SGAME_SIM_CAP_UDP_CAPTURE   (1ULL << 15)
+#define SGAME_SIM_CAP_UDP_BIND_FD   (1ULL << 16)
+#define SGAME_SIM_CAP_UDP_READ_V2   (1ULL << 17)
+#define SGAME_SIM_CAP_ALL           ((1ULL << 18) - 1ULL)
 
 /* Capabilities describe implemented commands. Silicon, kernel configuration
  * and vendor KGSL layout availability are reported by the actual query. */
@@ -115,10 +119,17 @@ struct sgame_sim_header {
     X(SGAME_SIM_COMMAND_FILE_READ8, file_read8, sgame_sim_file_read8_req) \
     X(SGAME_SIM_COMMAND_FILE_STAT, file_stat, sgame_sim_file_stat_req)
 
+#define SGAME_SIM_UDP_COMMANDS(X) \
+    X(UDP_IOC_INIT, udp_init, udp_cap_init_req) \
+    X(UDP_IOC_BIND_FD, udp_bind_fd, udp_cap_bind_req) \
+    X(UDP_IOC_READ, udp_read, udp_cap_read_req) \
+    X(UDP_IOC_READ_V2, udp_read_v2, udp_cap_read_v2_req)
+
 union sgame_sim_payload {
     struct sgame_sim_caps caps;
 #define SGAME_SIM_MEMBER(command, name, type) struct type name;
     SGAME_SIM_MEMORY_COMMANDS(SGAME_SIM_MEMBER)
+    SGAME_SIM_UDP_COMMANDS(SGAME_SIM_MEMBER)
 #undef SGAME_SIM_MEMBER
     struct dfm_kgsl_query_req kgsl;
 };
@@ -134,7 +145,9 @@ static inline uint32_t sgame_sim_payload_bytes(uint32_t command)
     case SGAME_SIM_COMMAND_CAPS: return sizeof(struct sgame_sim_caps);
 #define SGAME_SIM_SIZE(command, name, type) case command: return sizeof(struct type);
     SGAME_SIM_MEMORY_COMMANDS(SGAME_SIM_SIZE)
+    SGAME_SIM_UDP_COMMANDS(SGAME_SIM_SIZE)
 #undef SGAME_SIM_SIZE
+    case UDP_IOC_STOP: return 0;
     case DFM_IOCTL_KGSL_QUERY: return sizeof(struct dfm_kgsl_query_req);
     default: return 0;
     }

@@ -7,6 +7,7 @@ extern "C" {
 #include "../../lsdriver/sgame_simulation/internal.h"
 void sgame_fixture_reset(void);
 void sgame_fixture_memory_error(int error);
+void sgame_fixture_udp_count(uint32_t count);
 }
 
 class FixtureDriver {
@@ -63,6 +64,7 @@ public:
                 std::memcpy(&op, const_cast<const void *>(
                     static_cast<const volatile void *>(&r.op)), sizeof(op));
                 if (op == FixtureDriver::read) {
+                    std::memset(r.vmem_info, 0xda, sizeof(r.vmem_info));
                     __atomic_store_n(&r.status, 0x5a, __ATOMIC_RELAXED);
                 } else if (op == SGAME_SIM_REQUEST_OP && !old_module) {
                     int status = sgame_sim_dispatch(r.vmemrw_info.user_buffer,
@@ -114,6 +116,54 @@ int main()
         assert(!client.kgsl_query(query, excluded) && query.out_id == 4);
         query.excluded_ids = 0x1234;
         assert(client.kgsl_query(query, excluded) == -EINVAL);
+
+        udp_cap_init_req init {};
+        init.pid = 77;
+        assert(!client.udp_init(init));
+        udp_cap_bind_req bind {};
+        bind.version = UDP_CAP_BIND_ABI_VERSION;
+        bind.pid = 77;
+        bind.target_fd = 3;
+        assert(!client.udp_bind_fd(bind));
+        assert(bind.out_generation == 29 && bind.out_cutover_ns == 123456789);
+        udp_cap_packet packets[UDP_CAP_READ_MAX + 1];
+        std::memset(packets, 0xa5, sizeof(packets));
+        udp_cap_read_v2_req batch {};
+        batch.version = UDP_CAP_READ_ABI_VERSION;
+        batch.max_count = UDP_CAP_READ_MAX;
+        // Each concurrent legacy operation may use the same mapped scratch.
+        std::thread concurrent([&] {
+            for (int i = 0; i < 128; ++i) assert(driver.legacy_read() == 0x5a);
+        });
+        for (int iteration = 0; iteration < 128; ++iteration) {
+            assert(!client.udp_read_v2(batch, packets));
+            assert(batch.out_count == UDP_CAP_READ_MAX && batch.generation == 29);
+            assert(batch.overflow == 5 && batch.captured == 37);
+            assert(batch.cutover_ns == 987654321 && batch.out_flags == 3);
+            for (unsigned i = 0; i < UDP_CAP_READ_MAX; ++i) {
+                assert(packets[i].seq == i + 1);
+                assert(packets[i].payload_len == UDP_CAP_MAX_PAYLOAD);
+                for (auto value : packets[i].payload) assert(value == i);
+            }
+        }
+        concurrent.join();
+        assert(packets[UDP_CAP_READ_MAX].seq == 0xa5a5a5a5a5a5a5a5ULL);
+        batch.buf = 0x1234;
+        assert(client.udp_read_v2(batch, packets) == -EINVAL);
+        batch.buf = 0;
+        batch.max_count = UDP_CAP_READ_MAX + 1;
+        assert(client.udp_read_v2(batch, packets) == -EINVAL);
+        batch.max_count = UDP_CAP_READ_MAX;
+        assert(client.udp_read_v2(batch, nullptr) == -EINVAL);
+        sgame_fixture_udp_count(1);
+        udp_cap_read_req legacy {};
+        legacy.max_count = UDP_CAP_READ_MAX;
+        std::memset(packets, 0xa5, sizeof(packets));
+        assert(!client.udp_read(legacy, packets) && legacy.out_count == 1);
+        assert(packets[0].seq == 1 && packets[1].seq == 0xa5a5a5a5a5a5a5a5ULL);
+        sgame_fixture_udp_count(UDP_CAP_READ_MAX + 1);
+        assert(client.udp_read(legacy, packets) == -EPROTO);
+        assert(!client.udp_stop());
     }
     sgame_fixture_reset();
     {
@@ -122,6 +172,7 @@ int main()
         sgame::simulation::Client client(driver,&driver.shared);
         sgame_sim_caps caps{};
         assert(client.capabilities(caps)==-ENOTTY);
+        assert(client.udp_stop()==-ENOTTY);
     }
-    std::puts("simulation client: legacy concurrency, KGSL transport and old-module detection passed");
+    std::puts("simulation client: legacy concurrency, KGSL, complete UDP batches and old-module detection passed");
 }

@@ -44,6 +44,33 @@ public:
     SGAME_SIM_MEMORY_COMMANDS(SGAME_SIM_METHOD)
 #undef SGAME_SIM_METHOD
 
+    int udp_init(udp_cap_init_req &req)
+    {
+        return exchange(UDP_IOC_INIT, &req, sizeof(req));
+    }
+
+    int udp_bind_fd(udp_cap_bind_req &req)
+    {
+        return exchange(UDP_IOC_BIND_FD, &req, sizeof(req));
+    }
+
+    /* buf stays zero on this transport. packets points to max_count local
+     * entries; the driver returns the entire batch in mapped scratch. */
+    int udp_read(udp_cap_read_req &req, udp_cap_packet *packets)
+    {
+        return udp_exchange(UDP_IOC_READ, req, packets);
+    }
+
+    int udp_read_v2(udp_cap_read_v2_req &req, udp_cap_packet *packets)
+    {
+        return udp_exchange(UDP_IOC_READ_V2, req, packets);
+    }
+
+    int udp_stop()
+    {
+        return exchange(UDP_IOC_STOP, nullptr, 0);
+    }
+
     /* IDs must be positive, sorted and unique, as in enkernel. The kernel
      * snapshots all IDs before acquiring the target's one file reference. */
     int kgsl_query(dfm_kgsl_query_req &req, const uint32_t *excluded = nullptr)
@@ -56,8 +83,17 @@ public:
     }
 
 private:
+    template<class ReadRequest>
+    int udp_exchange(uint32_t command, ReadRequest &req, udp_cap_packet *packets)
+    {
+        if (!packets || req.buf || !req.max_count || req.max_count > UDP_CAP_READ_MAX)
+            return -EINVAL;
+        return exchange(command, &req, sizeof(req), nullptr, 0, packets, req.max_count);
+    }
+
     int exchange(uint32_t command, void *payload, uint32_t bytes,
-                 const uint32_t *excluded = nullptr, uint32_t count = 0)
+                 const uint32_t *excluded = nullptr, uint32_t count = 0,
+                 udp_cap_packet *packets = nullptr, uint32_t capacity = 0)
     {
         static_assert(sizeof(shared_->vmemrw_info.user_buffer) >= sizeof(sgame_sim_packet));
         static_assert(sizeof(shared_->vmem_info) >= SGAME_SIM_EXTRA_BYTES);
@@ -67,7 +103,8 @@ private:
         auto *buffer = reinterpret_cast<unsigned char *>(shared_->vmemrw_info.user_buffer);
 
         std::memcpy(buffer, &header, sizeof(header));
-        std::memcpy(buffer + sizeof(header), payload, bytes);
+        if (bytes)
+            std::memcpy(buffer + sizeof(header), payload, bytes);
         if (excluded)
             std::memcpy(&shared_->vmem_info, excluded, count * sizeof(*excluded));
         // An old module leaves an unknown operation's status untouched.
@@ -79,8 +116,19 @@ private:
                     &operation, sizeof(operation));
         __atomic_store_n(&shared_->kernel, 1, __ATOMIC_RELEASE);
         while (!__atomic_load_n(&shared_->user, __ATOMIC_ACQUIRE)) {}
-        const int status = __atomic_load_n(&shared_->status, __ATOMIC_RELAXED);
-        std::memcpy(payload, buffer + sizeof(header), bytes);
+        int status = __atomic_load_n(&shared_->status, __ATOMIC_RELAXED);
+        if (bytes)
+            std::memcpy(payload, buffer + sizeof(header), bytes);
+        if (!status && packets) {
+            const uint32_t received = command == UDP_IOC_READ
+                ? static_cast<udp_cap_read_req *>(payload)->out_count
+                : static_cast<udp_cap_read_v2_req *>(payload)->out_count;
+            if (received > capacity)
+                status = -EPROTO;
+            else if (received)
+                std::memcpy(packets, &shared_->vmem_info,
+                            received * sizeof(*packets));
+        }
         __atomic_store_n(&shared_->user, 0, __ATOMIC_RELAXED);
         return status;
     }

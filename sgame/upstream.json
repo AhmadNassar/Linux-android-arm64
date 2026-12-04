@@ -18,7 +18,7 @@
     "lsdriver/lsdriver.c": "Retain project Swap/simulation dispatch, serialized reference ownership and deferred exit cleanup; integrate upstream client diagnostics and signal tracing while preserving existing exception hooks.",
     "lsdriver/arm64_dptdbg.h": "Retain project page-table allocation provenance and 5.10 compatibility with upstream locking and CFI fixes.",
     "lsdriver/arm64_stepdbg.h": "Retain native step hooks on 5.10 through 6.12; adapt 6.18 direct EL0 step dispatch while preserving native uprobe precedence, thread scopes, replay filtering and teardown.",
-    "lsdriver/Makefile": "Retain project simulation objects and target Kbuild PAC/BTI/SCS settings; follow upstream removal of CPU rendering object links.",
+    "lsdriver/Makefile": "Retain project simulation/UDP capture objects and target Kbuild PAC/BTI/SCS settings; follow upstream removal of CPU rendering object links.",
     "lsdriver/inline_hook_frame.h": "Keep PAC/BTI at the function entry; atomically switch one direct branch; retain published trampoline slots across removal and reuse them for the same hook to preserve in-flight calls."
   },
   "previous_upstream_commit": "0a33fa0ef468873a2c94b2876eb88a6dfb482ec9",

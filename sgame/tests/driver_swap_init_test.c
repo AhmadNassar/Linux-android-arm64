@@ -72,6 +72,8 @@ static int wake_up_process(struct task_struct *task) {
     assert(created==2 && pages && hidden==expected_hidden() && !module_hidden);
     assert(task->refs==1 && !task->woken);task->woken=1;++live_threads;return 1;
 }
+static int udp_exits;
+static void sgame_sim_udp_exit(void) { assert(!live_threads && cleanup_calls == 1); ++udp_exits; }
 #include "../../lsdriver/sgame_lifecycle.h"
 static int entry(void *data) { (void)data;return 0; }
 int main(void) {
@@ -80,6 +82,7 @@ int main(void) {
     for(failure=OK;failure<=SIGNAL_TRACE;++failure) {
         memset(tasks,0,sizeof(tasks));last_error[0]=0;
         created=pages=cleanup_calls=live_threads=hidden=module_hidden=renderer_calls=hook_cleanup=0;
+        udp_exits = 0;
         sgame_stop_requested=false;
         int result=sgame_core_init(entry,entry);
         bool succeeds=failure==OK || failure==HIDE_CONNECT || failure==HIDE_DISPATCH || failure==SIGNAL_TRACE;
@@ -99,6 +102,7 @@ int main(void) {
             for(int i=0;i<created;++i)assert(!tasks[i].woken && tasks[i].stopped);
         }
         assert(cleanup_calls==1 && hook_cleanup==1 && !pages && !hidden && !renderer_calls && !live_threads);
+        assert(udp_exits == 1);
         assert(!signal_registered);
         assert(!connect_thread_task && !dispatch_thread_task);
         for(int i=0;i<3;++i)assert(!tasks[i].refs);

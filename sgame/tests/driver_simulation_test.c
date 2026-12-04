@@ -207,6 +207,60 @@ void sgame_fixture_memory_error(int error) { memory_error = error; }
 SGAME_SIM_MEMORY_COMMANDS(MEMORY_HANDLER)
 #undef MEMORY_HANDLER
 
+/* Stateful endpoint fixture: exercise the production dispatch/client transfer
+ * of a full batch. Packet filtering and ownership use the separate real-source
+ * UDP fixture, rather than these transport-only endpoints. */
+static bool udp_running;
+static uint32_t udp_return_count = UDP_CAP_READ_MAX;
+void sgame_fixture_udp_count(uint32_t count) { udp_return_count = count; }
+long sgame_sim_udp_init(struct udp_cap_init_req *req)
+{
+    if (req->pid != 77) return -ESRCH;
+    udp_running = true;
+    return 0;
+}
+long sgame_sim_udp_bind_fd(struct udp_cap_bind_req *req)
+{
+    if (!udp_running) return -ESTALE;
+    req->out_generation = 29;
+    req->out_cutover_ns = 123456789;
+    return 0;
+}
+static int udp_transport_packets(void *out, size_t bytes, uint32_t max_count)
+{
+    if (!out || bytes < max_count * sizeof(struct udp_cap_packet)) return -EMSGSIZE;
+    struct udp_cap_packet *packets = out;
+    for (uint32_t i = 0; i < max_count && i < udp_return_count; ++i) {
+        memset(&packets[i], 0, sizeof(packets[i]));
+        packets[i].seq = i + 1;
+        packets[i].payload_len = UDP_CAP_MAX_PAYLOAD;
+        memset(packets[i].payload, (int)i, sizeof(packets[i].payload));
+    }
+    return 0;
+}
+long sgame_sim_udp_read(struct udp_cap_read_req *req, void *out, size_t bytes)
+{
+    int ret = udp_transport_packets(out, bytes, req->max_count);
+    if (ret) return ret;
+    req->out_count = udp_return_count;
+    req->overflow = 5;
+    req->captured = 37;
+    return 0;
+}
+long sgame_sim_udp_read_v2(struct udp_cap_read_v2_req *req, void *out, size_t bytes)
+{
+    int ret = udp_transport_packets(out, bytes, req->max_count);
+    if (ret) return ret;
+    req->out_count = udp_return_count;
+    req->overflow = 5;
+    req->captured = 37;
+    req->generation = 29;
+    req->cutover_ns = 987654321;
+    req->out_flags = udp_running ? UDP_CAP_STATE_RUNNING | UDP_CAP_STATE_EXACT_BOUND : 0;
+    return 0;
+}
+long sgame_sim_udp_stop(void) { udp_running = false; return 0; }
+
 void sgame_fixture_reset(void)
 {
     assert(!allocs && !rcu_depth);
@@ -228,6 +282,8 @@ void sgame_fixture_reset(void)
     native_available = 1;
     mutable_packet = NULL;
     mutable_extra = NULL;
+    udp_running = false;
+    udp_return_count = UDP_CAP_READ_MAX;
     g_kgsl_query_ready = false;
     g_kgsl_query_info = NULL;
 }
@@ -253,7 +309,7 @@ static struct sgame_sim_packet kgsl(uint32_t op)
         .abi_version = DFM_KGSL_QUERY_ABI_VERSION, .op = op, .pid = 77, .target_fd = 3};
     return p;
 }
-static int dispatch(struct sgame_sim_packet *p, const void *extra, size_t bytes)
+static int dispatch(struct sgame_sim_packet *p, void *extra, size_t bytes)
 {
     int ret = sgame_sim_dispatch(p, sizeof(*p), extra, bytes);
     balanced();

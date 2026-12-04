@@ -11,6 +11,7 @@
 #include <linux/rcupdate.h>
 #include <linux/sched/task.h>
 #include <linux/version.h>
+#include "sgame_simulation/udp_capture.h"
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 5, 0)
 #define SGAME_SESSION_MODERN_GUP 1
 #endif
@@ -38,6 +39,7 @@ static void sgame_release_client(void)
     sgame_client_mapping = NULL;
     ls_process_task = NULL;
     if (owner) {
+        sgame_sim_udp_stop();
         hide_kgsl_remove(owner->tgid);
         hide_task_remove(owner->tgid);
         v_touch_destroy();

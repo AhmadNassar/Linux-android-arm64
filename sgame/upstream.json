@@ -1,6 +1,6 @@
 {
   "upstream_repository": "https://github.com/lsnbm/Linux-android-arm64",
-  "upstream_commit": "b1269c2d30253b60a5c016550c941063c94cd7ce",
+  "upstream_commit": "2a761f56efe0516a0183233fea1b783ae7a2db81",
   "project_import_commit": "79bf279",
   "old_archive_commit": "4eb532cb5163a204f54e0f5f0ba0b9edf3e2aed8",
   "preserved_upstream_sha256": {
@@ -11,7 +11,8 @@
     "lsdriver/hide_task.h": "b856fb1300d321da985d422ee29dec239c1c4111cf6a95acc9c1fc0cc8917522",
     "lsdriver/hide_kgsl.h": "7768d079f260cbbcf4f7fd4f3917b0cc8f837ce54cb035c10329c1cba090457c",
     "lsdriver/hide_proc.h": "bcbf8126e8115ff85f36ada0ceb6c961417e5805c0b1932554b4d311a24f96de",
-    "lsdriver/arm64_ptedbg.h": "57a5519205a9720878d880faab929b04982a17ba5e72fcd70542c503a1a1fe88"
+    "lsdriver/arm64_ptedbg.h": "88aba80ddb1487459b2d34b5e2ecb3577ae9c887fb5efd39e85f615f508a198c",
+    "lsdriver/inline_hook_frame.h": "230040fd6879bee18d6e6e28ce523dc2f741f50d1d8c006424647e9c22287c6e"
   },
   "modified_upstream_files": {
     "lsdriver/arm64_ptedbg-20260822-000439.h": "Prepare/publish before arming; serialize exception shadow reads with teardown; use mmap trylock and session generation for exception rollback",
@@ -20,6 +21,9 @@
     "lsdriver/arm64_stepdbg.h": "Retain native step hooks on 5.10 through 6.12; adapt 6.18 direct EL0 step dispatch while preserving native uprobe precedence, thread scopes, replay filtering and teardown.",
     "lsdriver/Makefile": "Retain project simulation/UDP capture objects and target Kbuild PAC/BTI/SCS settings; follow upstream removal of CPU rendering object links."
   },
-  "previous_upstream_commit": "0a33fa0ef468873a2c94b2876eb88a6dfb482ec9",
-  "cpu_render": "disabled-upstream"
+  "previous_upstream_commit": "b1269c2d30253b60a5c016550c941063c94cd7ce",
+  "cpu_render": "disabled-upstream",
+  "upstream_sync_excluded_paths": [
+    "android/jni/common/README.md"
+  ]
 }

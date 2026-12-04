@@ -71,13 +71,15 @@ saved_inst[] 继续保留目标入口的 BRK 现场，供卸载 inline hook 时�
 #define HOOK_REGS_BYTES     272
 #define HOOK_FRAME_BYTES    (HOOK_METADATA_BYTES + HOOK_REGS_BYTES)
 
-#define TRAMP_WORDS             120
+#define TRAMP_PREFIX_WORDS      2
+#define TRAMP_BODY_WORDS        120
+#define TRAMP_WORDS             (TRAMP_PREFIX_WORDS + TRAMP_BODY_WORDS)
 #define TRAMP_BYTES             (TRAMP_WORDS * 4)
-#define TRAMP_SLOT_COUNT        32
-#define TRAMP_REPLAY_INST_INDEX 57
-#define TRAMP_RET_TO_ORIG_INDEX 62
-#define TRAMP_RET_SLOT_INDEX    116
-#define TRAMP_WORK_SLOT_INDEX   118
+#define TRAMP_SLOT_COUNT        64
+#define TRAMP_REPLAY_INST_INDEX (TRAMP_PREFIX_WORDS + 57)
+#define TRAMP_RET_TO_ORIG_INDEX (TRAMP_PREFIX_WORDS + 62)
+#define TRAMP_RET_SLOT_INDEX    (TRAMP_PREFIX_WORDS + 116)
+#define TRAMP_WORK_SLOT_INDEX   (TRAMP_PREFIX_WORDS + 118)
 
 #define HOOK_STR_1(x) #x
 #define HOOK_STR(x)   HOOK_STR_1(x)
@@ -106,9 +108,11 @@ struct hook_entry
     uint32_t saved_inst[HOOK_STUB_WORDS]; // 目标函数入口被覆盖的原始指令
     bool installed;                       // 是否已安装
     int slot_index;                       // 分配到的槽位，-1 表示未分配
+    unsigned int patch_index;             // 唯一替换的指令；入口 PAC/BTI 保持原位
 };
 
-// 槽位指针同时记录占用状态，并供卸载全部 hook 时找到保存的原始指令。
+// 已发布的跳板始终归原 entry 所有，卸载后也不复用，允许在途调用继续返回。
+// 64 个槽位覆盖所有 hook 类型；重复启停同一 entry 不再重写跳板。
 static struct hook_entry *g_slot_entries[TRAMP_SLOT_COUNT];
 
 // 分配并获取一个槽位
@@ -380,10 +384,23 @@ static inline void *hook_frame_metadata(struct pt_regs *regs)
     return regs ? (void *)((char *)regs - HOOK_METADATA_BYTES) : NULL;
 }
 
+// PAC/BTI 保留在入口，分支仅原子替换下一条指令。PAC 在进入跳板时先认证，
+// 再按原路径回放序言，保证工作函数看到的 LR 与入口尚未签名时一致。
+static void hook_prepare_entry(struct hook_entry *entry, uint32_t *tramp_code)
+{
+    uint32_t first = tramp_code[TRAMP_REPLAY_INST_INDEX];
+    bool pac_a = first == 0xD503233F; // PACIASP
+    bool pac_b = first == 0xD503237F; // PACIBSP
+    bool bti = (first & ~0xC0U) == 0xD503241F;
+
+    entry->patch_index = pac_a || pac_b || bti ? 1 : 0;
+    tramp_code[0] = pac_a ? 0xD50323BF : pac_b ? 0xD50323FF : 0xD503201F;
+}
+
 // 生成模板跳板汇编代码，hook 栈帧保存的是原函数的通用寄存器和异常返回现场；被调用工作函数保存它自己在被调用期间必须保留的状态。被调用函数的栈帧由被调用函数自己建立和销毁。
 static void trampoline_build(uint32_t *buf, const uint32_t saved_inst[HOOK_STUB_WORDS], uint64_t work_fn, uint64_t return_addr)
 {
-    static const uint32_t tramp_template[TRAMP_WORDS] = {
+    static const uint32_t tramp_template[TRAMP_BODY_WORDS] = {
         // 开辟304字节栈空间：前32字节供返回 hook 保存元数据，后272字节按 struct pt_regs 前缀布局。
         // synthetic pt_regs = sp + 32；regs[0..30] = 0..240，sp = 248，pc = 256，pstate = 264
         0xD104C3FF, // [0] sub sp, sp, #304
@@ -547,7 +564,8 @@ static void trampoline_build(uint32_t *buf, const uint32_t saved_inst[HOOK_STUB_
     BUILD_BUG_ON(TRAMP_RET_TO_ORIG_INDEX != TRAMP_REPLAY_INST_INDEX + HOOK_STUB_WORDS);
 
     // 将模板数组放到可执行段
-    __builtin_memcpy(buf, tramp_template, TRAMP_BYTES);
+    buf[0] = buf[1] = 0xD503201F;
+    __builtin_memcpy(buf + TRAMP_PREFIX_WORDS, tramp_template, sizeof(tramp_template));
     // 动态填入数据槽
     __builtin_memcpy(&buf[TRAMP_REPLAY_INST_INDEX], saved_inst, HOOK_STUB_BYTES);
     __builtin_memcpy(&buf[TRAMP_RET_SLOT_INDEX], &return_addr, sizeof(uint64_t));
@@ -573,26 +591,37 @@ static int hook_entry_install(struct hook_entry *e)
     }
     if (!e->target_addr || !e->work_fn) return -EINVAL;
 
-    // 保存入口即将被覆盖的原始指令。
-    hook_save_orig_insts(e->target_addr, e->saved_inst, HOOK_STUB_WORDS);
     const char *target_name = "<addr>";
     if (e->target_sym) target_name = e->target_sym;
-    ls_log_always_tag("hook", "original %s: 0x%llx: %08x %08x %08x %08x %08x\n", target_name, e->target_addr, e->saved_inst[0], e->saved_inst[1], e->saved_inst[2], e->saved_inst[3], e->saved_inst[4]);
-
-    // 分配并获取一个槽位
-    int slot = slot_alloc(e, &e->trampoline);
-    if (slot < 0) return -ENOSPC;
-    e->slot_index = slot;
 
     // return_addr = handler + 20(跳过被我们覆盖的5条指令)
     uint64_t return_addr = e->target_addr + HOOK_STUB_BYTES;
 
-    // 填充跳板，
+    // 首次安装构建跳板；已发布的代码和数据槽保持不变。
+    if (!e->trampoline)
     {
+        hook_save_orig_insts(e->target_addr, e->saved_inst, HOOK_STUB_WORDS);
+        ls_log_always_tag("hook", "original %s: 0x%llx: %08x %08x %08x %08x %08x\n", target_name, e->target_addr, e->saved_inst[0], e->saved_inst[1], e->saved_inst[2], e->saved_inst[3], e->saved_inst[4]);
+        int slot = slot_alloc(e, &e->trampoline);
+        if (slot < 0) return -ENOSPC;
+        e->slot_index = slot;
         uint32_t tramp_code[TRAMP_WORDS];
         trampoline_build(tramp_code, e->saved_inst, (uint64_t)e->work_fn, return_addr);
         // 只对回放区中的 PC 相对指令重编码，saved_inst 保留原指令供卸载恢复。
         int ret = hook_relocate_replay_insts(e->target_addr, (uint64_t)e->trampoline + TRAMP_REPLAY_INST_INDEX * sizeof(uint32_t), &tramp_code[TRAMP_REPLAY_INST_INDEX], HOOK_STUB_WORDS);
+        if (ret)
+        {
+            slot_free(slot);
+            e->slot_index = -1;
+            e->trampoline = NULL;
+            return ret;
+        }
+
+        // 使用重定位后的首指令，也覆盖入口原本已有 kprobe 的情况。
+        hook_prepare_entry(e, tramp_code);
+
+        uint32_t branch;
+        ret = arm64_encode_b(e->target_addr + e->patch_index * sizeof(uint32_t), (uint64_t)e->trampoline, &branch);
         if (ret)
         {
             slot_free(slot);
@@ -612,34 +641,20 @@ static int hook_entry_install(struct hook_entry *e)
         }
     }
 
-    // 编码固定入口 BTI JC + ret 长跳转，原始入口指令统一在回放区执行。
-    uint32_t hook_code[HOOK_STUB_WORDS];
+    // 单条 B 是唯一变化：停在入口后续指令的 CPU 不会跨过 PAC 签名。
+    uint64_t patch_addr = e->target_addr + e->patch_index * sizeof(uint32_t);
+    uint32_t branch;
+    int ret = arm64_encode_b(patch_addr, (uint64_t)e->trampoline, &branch);
+    if (ret) return ret;
+    ret = hook_patch_words(patch_addr, &branch, 1);
+    if (ret)
     {
-        int ret = arm64_emit_bti_abs_jump((uint64_t)e->trampoline, 16, hook_code, HOOK_STUB_WORDS);
-        if (ret)
-        {
-            slot_free(slot);
-            e->slot_index = -1;
-            e->trampoline = NULL;
-            return ret;
-        }
-    }
-
-    // patch 目标函数入口；失败时恢复原始指令，避免半安装状态。
-    {
-        int ret = hook_patch_words(e->target_addr, hook_code, HOOK_STUB_WORDS);
-        if (ret)
-        {
-            hook_patch_words(e->target_addr, e->saved_inst, HOOK_STUB_WORDS);
-            slot_free(slot);
-            e->slot_index = -1;
-            e->trampoline = NULL;
-            return ret;
-        }
+        e->installed = hook_patch_words(patch_addr, &e->saved_inst[e->patch_index], 1) != 0;
+        return ret;
     }
 
     e->installed = true;
-    ls_log_always_tag("hook", "installed %s: target=0x%llx trampoline=0x%llx slot=%d work=0x%llx return=0x%llx hook=%08x %08x %08x %08x %08x\n", target_name, e->target_addr, (uint64_t)e->trampoline, e->slot_index, (uint64_t)e->work_fn, return_addr, hook_code[0], hook_code[1], hook_code[2], hook_code[3], hook_code[4]);
+    ls_log_always_tag("hook", "installed %s: target=0x%llx trampoline=0x%llx slot=%d work=0x%llx return=0x%llx patch=0x%llx branch=%08x\n", target_name, e->target_addr, (uint64_t)e->trampoline, e->slot_index, (uint64_t)e->work_fn, return_addr, patch_addr, branch);
     return 0;
 }
 
@@ -647,11 +662,13 @@ static int hook_entry_install(struct hook_entry *e)
 static void hook_entry_remove(struct hook_entry *e)
 {
     if (!e->installed) return;
-    // 恢复原指令
-    hook_patch_words(e->target_addr, e->saved_inst, HOOK_STUB_WORDS);
-    slot_free(e->slot_index);
-    e->slot_index = -1;
-    e->trampoline = NULL;
+    // 只恢复分支位置的一条原指令，保留在途调用仍需执行的跳板。
+    int ret = hook_patch_words(e->target_addr + e->patch_index * sizeof(uint32_t), &e->saved_inst[e->patch_index], 1);
+    if (ret)
+    {
+        ls_log_always_tag("hook", "remove %s failed: %d\n", e->target_sym, ret);
+        return;
+    }
     e->installed = false;
     ls_log_always_tag("hook", "removed %s\n", e->target_sym);
 }
@@ -701,6 +718,7 @@ void inline_hook_remove_all(void)
         .saved_inst = {0},   \
         .installed = false,  \
         .slot_index = -1,    \
+        .patch_index = 0,    \
     }
 // 外部调用宏，宏函数计算数组数量，不要直接在函数内部使用sizeof,参数会退化为指针
 

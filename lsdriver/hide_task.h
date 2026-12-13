@@ -9,6 +9,7 @@
 6. fcntl：通过 F_SETOWN/F_GETOWN 设置、读回文件 owner，或通过 F_SETOWN_EX/F_GETOWN_EX
     使用 F_OWNER_PID/F_OWNER_TID 指定进程或线程 owner。
 7. binder/hwbinder：通过 BINDER_GET_FROZEN_INFO 按 PID 查询驱动注册对象的冻结状态。
+8. kill：通过 kill(pid, 0) 按 PID 探测进程是否存在。
 
 按 g_hidden_tgids 过滤任务相关查询。各入口根据 PID、PID 对象或任务指针匹配线程组；
 安装和删除接口接收 TGID，不保存线程 PID。
@@ -50,6 +51,9 @@
     binder/hwbinder 共用；仅预读 BINDER_GET_FROZEN_INFO，不处理 BINDER_FREEZE。
     校验命令及结构大小后用 copy_from_user 读取；TGID 命中返回 -EINVAL，复制失败或
     未命中则放行原生处理。此判断不证明目标 Binder 对象仍活跃。
+11. __arm64_sys_kill
+    仅处理 sig == 0 且 pid > 0 的存在性查询；PID 所属 TGID 命中时返回 -ESRCH，
+    与 __arm64_sys_pidfd_open 保持一致。其他信号及 pid <= 0 交给原系统调用处理。
 
 */
 #ifndef HIDE_TASK_H
@@ -267,6 +271,19 @@ static int pidfd_open_hook_work(struct pt_regs *regs)
     return 1;
 }
 
+// kill 的 x0 指向系统调用现场；仅过滤 sig == 0 的存在性查询，其他信号及 pid <= 0 放行。
+static int kill_hook_work(struct pt_regs *regs)
+{
+    const struct pt_regs *sys_regs = (const struct pt_regs *)(uintptr_t)regs->regs[0];
+    if (!sys_regs) return 0;
+
+    if ((int)sys_regs->regs[1] != 0) return 0;
+    if (!hide_task_match_pid((pid_t)sys_regs->regs[0])) return 0;
+
+    regs->regs[0] = (unsigned long)-ESRCH;
+    return 1;
+}
+
 // 命中的 PROF/VIRT/SCHED 进程 CPU 时钟查询返回 -EINVAL。
 static int hide_task_cpu_clock_hook_work(struct pt_regs *regs)
 {
@@ -453,6 +470,7 @@ static struct hook_entry g_hide_task_hooks[] = {
     HOOK_ENTRY("proc_pid_lookup", proc_pid_lookup_hook_work), 
     HOOK_ENTRY("pid_revalidate", pid_revalidate_hook_work), 
     HOOK_ENTRY("__arm64_sys_pidfd_open", pidfd_open_hook_work), 
+    HOOK_ENTRY("__arm64_sys_kill", kill_hook_work),
     HOOK_ENTRY("__arm64_sys_clock_gettime", hide_task_cpu_clock_hook_work), 
     HOOK_ENTRY("__arm64_sys_clock_getres", hide_task_cpu_clock_hook_work), 
     HOOK_ENTRY("__arm64_sys_getpriority", getpriority_hook_work), 

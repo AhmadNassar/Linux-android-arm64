@@ -8,7 +8,6 @@
     "android/jni/driver/driver_loader.h": "2af0ee64637c12f167b69e84e41d205240f88d611ecc060cba040ac9802bb382",
     "lsdriver/io_version/io_struct.h": "ab71daa033cab06d84134671789ed01cf23086b71871dd934484a5dffc6c0ee4",
     "lsdriver/io_version/version.h": "5b2d67cc7984349eb271195c721d6ac1d093457583e9ac0e75c223917c70f97d",
-    "lsdriver/hide_task.h": "b856fb1300d321da985d422ee29dec239c1c4111cf6a95acc9c1fc0cc8917522",
     "lsdriver/hide_kgsl.h": "7768d079f260cbbcf4f7fd4f3917b0cc8f837ce54cb035c10329c1cba090457c",
     "lsdriver/hide_proc.h": "bcbf8126e8115ff85f36ada0ceb6c961417e5805c0b1932554b4d311a24f96de",
     "lsdriver/arm64_ptedbg.h": "88aba80ddb1487459b2d34b5e2ecb3577ae9c887fb5efd39e85f615f508a198c",
@@ -19,6 +18,7 @@
     "lsdriver/lsdriver.c": "Retain project Swap/simulation dispatch, serialized reference ownership and deferred exit cleanup; integrate upstream client diagnostics and signal tracing while preserving existing exception hooks.",
     "lsdriver/arm64_dptdbg.h": "Retain project page-table allocation provenance and 5.10 compatibility with upstream locking and CFI fixes.",
     "lsdriver/arm64_stepdbg.h": "Retain native step hooks on 5.10 through 6.12; adapt 6.18 direct EL0 step dispatch while preserving native uprobe precedence, thread scopes, replay filtering and teardown.",
+    "lsdriver/hide_task.h": "Hook __arm64_sys_kill under g_hidden_tgids so kill(pid, 0) returns -ESRCH consistently with pidfd_open for hidden TGIDs while forwarding non-zero signals and pid <= 0 natively.",
     "lsdriver/Makefile": "Retain project simulation/UDP capture objects and target Kbuild PAC/BTI/SCS settings; follow upstream removal of CPU rendering object links."
   },
   "previous_upstream_commit": "b1269c2d30253b60a5c016550c941063c94cd7ce",

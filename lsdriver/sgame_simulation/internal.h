@@ -17,6 +17,7 @@ SGAME_SIM_MEMORY_COMMANDS(SGAME_SIM_DECLARE)
 
 long sgame_sim_kgsl_query(struct dfm_kgsl_query_req *req,
                          const uint32_t *excluded);
+long sgame_sim_set_task_hide(struct sgame_sim_task_hide_req *req);
 unsigned long sgame_sim_lookup_name(const char *name);
 int sgame_sim_symbol_span(unsigned long addr, unsigned long *size,
                           unsigned long *offset);

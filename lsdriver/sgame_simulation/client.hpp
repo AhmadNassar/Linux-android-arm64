@@ -39,6 +39,11 @@ public:
         return exchange(SGAME_SIM_COMMAND_CAPS, &caps, sizeof(caps));
     }
 
+    int set_task_hide(sgame_sim_task_hide_req &req)
+    {
+        return exchange(SGAME_SIM_COMMAND_TASK_HIDE, &req, sizeof(req));
+    }
+
 #define SGAME_SIM_METHOD(command, name, type) \
     int name(type &req) { return exchange(command, &req, sizeof(req)); }
     SGAME_SIM_MEMORY_COMMANDS(SGAME_SIM_METHOD)

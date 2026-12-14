@@ -24,10 +24,60 @@
 static DEFINE_MUTEX(sgame_session_mutex);
 static bool sgame_stop_requested;
 static bool sgame_exit_event;
+static bool sgame_task_hide_active;
 static struct page **sgame_client_pages;
 static int sgame_client_nr_pages;
 static void *sgame_client_mapping;
 static u64 sgame_client_start_time;
+
+/* Caller holds sgame_session_mutex. */
+static void sgame_disable_task_hide_locked(struct task_struct *owner)
+{
+    struct task_struct *dispatch = READ_ONCE(dispatch_thread_task);
+    struct task_struct *connect = READ_ONCE(connect_thread_task);
+
+    if (owner) hide_task_remove(owner->tgid);
+    if (dispatch) hide_task_remove(dispatch->pid);
+    if (connect) hide_task_remove(connect->pid);
+    sgame_task_hide_active = false;
+}
+
+static int sgame_set_task_hide_locked(bool enable)
+{
+    struct task_struct *owner = ls_process_task;
+    struct task_struct *connect;
+    struct task_struct *dispatch;
+    int status;
+
+    if (!enable) {
+        if (sgame_task_hide_active) sgame_disable_task_hide_locked(owner);
+        return 0;
+    }
+    if (!owner) return -ENOTCONN;
+    if (sgame_task_hide_active) return 0;
+
+    connect = READ_ONCE(connect_thread_task);
+    dispatch = READ_ONCE(dispatch_thread_task);
+    if (connect) {
+        status = hide_task_install(connect->pid);
+        if (status < 0) return status;
+    }
+    if (dispatch) {
+        status = hide_task_install(dispatch->pid);
+        if (status < 0) {
+            if (connect) hide_task_remove(connect->pid);
+            return status;
+        }
+    }
+    status = hide_task_install(owner->tgid);
+    if (status < 0) {
+        if (dispatch) hide_task_remove(dispatch->pid);
+        if (connect) hide_task_remove(connect->pid);
+        return status;
+    }
+    sgame_task_hide_active = true;
+    return 0;
+}
 
 /* Caller holds sgame_session_mutex, excluding an in-flight dispatch. */
 static void sgame_release_client(void)
@@ -41,7 +91,7 @@ static void sgame_release_client(void)
     if (owner) {
         sgame_sim_udp_stop();
         hide_kgsl_remove(owner->tgid);
-        hide_task_remove(owner->tgid);
+        if (sgame_task_hide_active) sgame_disable_task_hide_locked(owner);
         v_touch_destroy();
         v_gnss_destroy();
         v_gyro_destroy();
@@ -51,6 +101,8 @@ static void sgame_release_client(void)
         remove_process_stepbp();
         syscall_monitor_remove_all();
         cntvct_monitor_remove_all();
+    } else if (sgame_task_hide_active) {
+        sgame_disable_task_hide_locked(NULL);
     }
     sgame_vmem_drop_mm();
     if (mapping) vunmap(mapping);
@@ -180,14 +232,13 @@ static void sgame_connect_client(struct task_struct *task)
     sgame_client_start_time = task->start_time;
     ls_process_task = task;
     sgame_connected_req = mapping;
-    /* Install before userspace can initialize its GPU. Preserve upstream's
-     * best-effort client hook policy, with explicit per-feature results. */
+    /* Install before userspace can initialize its GPU. Task hiding stays off
+     * until the connected client explicitly opts in via SGAME_SIM_COMMAND_TASK_HIDE. */
     {
-        int task_status = hide_task_install(task->tgid);
         int kgsl_status = hide_kgsl_install(task->tgid);
 
-        ls_log_always_tag("connection", "pid=%d task_hide=%d kgsl_hide=%d handshake=ready\n",
-                          task->tgid, task_status, kgsl_status);
+        ls_log_always_tag("connection", "pid=%d task_hide=disabled kgsl_hide=%d handshake=ready\n",
+                          task->tgid, kgsl_status);
     }
     __atomic_store_n(&mapping->user, 1, __ATOMIC_RELEASE);
     mutex_unlock(&sgame_session_mutex);

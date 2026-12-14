@@ -81,13 +81,14 @@ static void inline_hook_remove(struct hook_entry *entries);
 static int inline_hook_install(struct hook_entry *entries)
 {
     ++install_calls;
+    assert(fn_proc_pid_readdir == NULL);
     if (install_result) return install_result;
     size_t count = sizeof(g_hide_task_hooks) / sizeof(g_hide_task_hooks[0]);
     assert(entries == g_hide_task_hooks);
     for (size_t i = 0; i < count; ++i)
     {
         entries[i].installed = true;
-        entries[i].trampoline = 0x1000 + i * 0x100;
+        entries[i].trampoline = (unsigned long)(install_calls * 0x1000) + i * 0x100;
     }
     return 0;
 }
@@ -209,8 +210,17 @@ int main(void)
     hide_task_remove(200);
     assert_balanced();
     assert(!is_hidden(200) && remove_calls == 1);
+    assert(fn_proc_pid_readdir == NULL);
     invoke_hook(kill_hook_work, false, 200, 0, false);
     invoke_hook(pidfd_open_hook_work, false, 200, 0, false);
+
+    assert(hide_task_install(100) == 0);
+    assert_balanced();
+    assert(install_calls == 2 && is_hidden(100));
+    assert((unsigned long)(uintptr_t)fn_proc_pid_readdir == 0x2000UL);
+    hide_task_remove(100);
+    assert_balanced();
+    assert(!is_hidden(100) && remove_calls == 2 && fn_proc_pid_readdir == NULL);
 
     printf("PASS: production hide_task hooks and lifecycle for Linux %s\n",
            FIXTURE_KERNEL_612 ? "6.12+" : "pre-6.12");

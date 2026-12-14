@@ -92,6 +92,14 @@ int main()
         sgame_sim_caps caps {};
         assert(!client.capabilities(caps));
         assert(caps.version_code == SGAME_SIM_VERSION_CODE && caps.packet_bytes == 1312);
+        assert((caps.capabilities & SGAME_SIM_CAP_TASK_HIDE) != 0);
+        sgame_sim_task_hide_req hide {};
+        hide.enable = 1;
+        assert(!client.set_task_hide(hide) && hide.out_active == 1);
+        hide.enable = 0;
+        assert(!client.set_task_hide(hide) && hide.out_active == 0);
+        hide.enable = 2;
+        assert(client.set_task_hide(hide) == -EINVAL);
         // Concurrent calls through the legacy API and the extension must serialize.
         std::thread reader([&] {
             for (int i = 0; i < 128; ++i) assert(driver.legacy_read() == 0x5a);
@@ -172,6 +180,8 @@ int main()
         sgame::simulation::Client client(driver,&driver.shared);
         sgame_sim_caps caps{};
         assert(client.capabilities(caps)==-ENOTTY);
+        sgame_sim_task_hide_req hide{1, 0};
+        assert(client.set_task_hide(hide)==-ENOTTY);
         assert(client.udp_stop()==-ENOTTY);
     }
     std::puts("simulation client: legacy concurrency, KGSL, complete UDP batches and old-module detection passed");

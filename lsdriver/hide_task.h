@@ -513,8 +513,9 @@ static int hide_task_install(pid_t tgid)
 
     if (!has_hidden_tgid)
     {
-        // 首次安装时，首个 hook 在整组安装返回前就已生效，回放指针此时尚未赋值。
+        // 首次安装或卸载后重装时先清零回放指针，避免并发命中跳向旧跳板槽位。
         // 并发命中由 work 的空指针检查返回 0，不做过滤，交给框架回放原函数。
+        WRITE_ONCE(fn_proc_pid_readdir, NULL);
         ret = inline_hook_install(g_hide_task_hooks);
         if (ret)
         {
@@ -523,7 +524,7 @@ static int hide_task_install(pid_t tgid)
         }
 
         // 调用原函数从回放区开始执行覆盖的入口指令，再跳回原函数正文，避免递归进入本 hook。
-        fn_proc_pid_readdir = (void *)(g_hide_task_hooks[0].trampoline + TRAMP_REPLAY_INST_INDEX);
+        WRITE_ONCE(fn_proc_pid_readdir, (void *)(g_hide_task_hooks[0].trampoline + TRAMP_REPLAY_INST_INDEX));
     }
 
     // hook 安装成功后再写隐藏表，避免表里有 TGID 但拦截点没生效。
@@ -559,7 +560,11 @@ static void hide_task_remove(pid_t tgid)
         else if (hidden_tgid) has_hidden_tgid = true;
     }
 
-    if (removed && !has_hidden_tgid) inline_hook_remove(g_hide_task_hooks);
+    if (removed && !has_hidden_tgid)
+    {
+        inline_hook_remove(g_hide_task_hooks);
+        WRITE_ONCE(fn_proc_pid_readdir, NULL);
+    }
     mutex_unlock(&g_hide_task_lock);
 }
 

@@ -66,14 +66,6 @@ static int sgame_core_init(int (*connect_fn)(void *), int (*dispatch_fn)(void *)
         goto fail;
     }
     get_task_struct(dispatch_thread_task);
-    stage = "hide-connect-thread";
-    status = hide_task_install(connect_thread_task->pid);
-    if (status < 0)
-        ls_log_always_tag("core", "隐藏连接线程失败，错误码: %d\n", status);
-    stage = "hide-dispatch-thread";
-    status = hide_task_install(dispatch_thread_task->pid);
-    if (status < 0)
-        ls_log_always_tag("core", "隐藏调度线程失败，错误码: %d\n", status);
     stage = "exit-hooks";
     status = do_exit_init();
     if (status < 0) goto fail;

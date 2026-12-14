@@ -110,6 +110,22 @@ unsigned long sgame_sim_lookup_name(const char *name)
     return generic_kallsyms_lookup_name(name);
 }
 
+long sgame_sim_set_task_hide(struct sgame_sim_task_hide_req *req)
+{
+    int status;
+
+    if (!req || (req->enable != 0U && req->enable != 1U))
+        return -EINVAL;
+    status = sgame_set_task_hide_locked(req->enable != 0U);
+    if (!status) {
+        req->out_active = sgame_task_hide_active ? 1U : 0U;
+        ls_log_always_tag("connection", "pid=%d task_hide=%s\n",
+                          ls_process_task ? ls_process_task->tgid : 0,
+                          sgame_task_hide_active ? "enabled" : "disabled");
+    }
+    return status;
+}
+
 
 // static int CpuRenderTestThreadFunction(void *data)
 // {

@@ -7,8 +7,8 @@
 #include "../sgame_read_mode.h"
 #endif
 
-#define SGAME_SIM_VERSION "1.2.0"
-#define SGAME_SIM_VERSION_CODE 0x00010200U
+#define SGAME_SIM_VERSION "1.3.0"
+#define SGAME_SIM_VERSION_CODE 0x00010300U
 #define SGAME_SIM_ABI_VERSION 1U
 #define SGAME_SIM_REQUEST_OP 0x53494dU /* SIM; outside the author's operation IDs */
 #define SGAME_SIM_SHARED_ADDRESS 0x2025827000ULL
@@ -16,6 +16,7 @@
 #define SGAME_SIM_COMMAND_PROCESS 0x10000U
 #define SGAME_SIM_COMMAND_FILE_READ8 0x10001U
 #define SGAME_SIM_COMMAND_FILE_STAT 0x10002U
+#define SGAME_SIM_COMMAND_TASK_HIDE 0x10003U
 #define SGAME_SIM_READ_CACHED 0U
 #define SGAME_SIM_READ_NC 1U
 #ifndef SGAME_READ_NC
@@ -41,7 +42,8 @@
 #define SGAME_SIM_CAP_UDP_CAPTURE   (1ULL << 15)
 #define SGAME_SIM_CAP_UDP_BIND_FD   (1ULL << 16)
 #define SGAME_SIM_CAP_UDP_READ_V2   (1ULL << 17)
-#define SGAME_SIM_CAP_ALL           ((1ULL << 18) - 1ULL)
+#define SGAME_SIM_CAP_TASK_HIDE     (1ULL << 18)
+#define SGAME_SIM_CAP_ALL           ((1ULL << 19) - 1ULL)
 
 /* Capabilities describe implemented commands. Silicon, kernel configuration
  * and vendor KGSL layout availability are reported by the actual query. */
@@ -90,6 +92,11 @@ struct sgame_sim_file_stat_req {
     struct sgame_sim_stat out_stat;
 };
 
+struct sgame_sim_task_hide_req {
+    uint32_t enable;
+    uint32_t out_active;
+};
+
 struct sgame_sim_header {
     uint32_t abi_version;
     uint32_t command;
@@ -132,6 +139,7 @@ union sgame_sim_payload {
     SGAME_SIM_UDP_COMMANDS(SGAME_SIM_MEMBER)
 #undef SGAME_SIM_MEMBER
     struct dfm_kgsl_query_req kgsl;
+    struct sgame_sim_task_hide_req task_hide;
 };
 
 struct sgame_sim_packet {
@@ -149,6 +157,7 @@ static inline uint32_t sgame_sim_payload_bytes(uint32_t command)
 #undef SGAME_SIM_SIZE
     case UDP_IOC_STOP: return 0;
     case DFM_IOCTL_KGSL_QUERY: return sizeof(struct dfm_kgsl_query_req);
+    case SGAME_SIM_COMMAND_TASK_HIDE: return sizeof(struct sgame_sim_task_hide_req);
     default: return 0;
     }
 }

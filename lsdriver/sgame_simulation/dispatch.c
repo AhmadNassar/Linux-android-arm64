@@ -69,6 +69,9 @@ int sgame_sim_dispatch(void *buffer, size_t buffer_bytes,
     case DFM_IOCTL_KGSL_QUERY:
         ret = sgame_sim_kgsl_query(&local.payload.kgsl, excluded);
         break;
+    case SGAME_SIM_COMMAND_TASK_HIDE:
+        ret = sgame_sim_set_task_hide(&local.payload.task_hide);
+        break;
     case UDP_IOC_INIT:
         ret = sgame_sim_udp_init(&local.payload.udp_init);
         break;

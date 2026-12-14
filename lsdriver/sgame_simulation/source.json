@@ -1,5 +1,5 @@
 {
-  "version": "1.2.0",
+  "version": "1.3.0",
   "abi_version": 1,
   "repository": "https://github.com/enenH/enkernel",
   "commit": "1c3eb28b4cae3302714d96716aab55bcaf331fc6",
@@ -19,7 +19,8 @@
     "target PID/FD KGSL validate, syncsource peek, GPUOBJ_INFO",
     "target process start_boottime identity",
     "one-reference target memfd read8 and AArch64 stat",
-    "IPv4 UDP downlink capture, exact target PID/FD binding and versioned 32-packet batches"
+    "IPv4 UDP downlink capture, exact target PID/FD binding and versioned 32-packet batches",
+    "optional client/thread task hiding switch"
   ],
   "transport": "existing lsdriver shared request; original headers unchanged",
   "target_kernel": "6.1.138",

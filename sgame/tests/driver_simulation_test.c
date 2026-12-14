@@ -210,8 +210,15 @@ SGAME_SIM_MEMORY_COMMANDS(MEMORY_HANDLER)
 /* Stateful endpoint fixture: exercise the production dispatch/client transfer
  * of a full batch. Packet filtering and ownership use the separate real-source
  * UDP fixture, rather than these transport-only endpoints. */
-static bool udp_running;
+static bool udp_running, task_hide_active;
 static uint32_t udp_return_count = UDP_CAP_READ_MAX;
+long sgame_sim_set_task_hide(struct sgame_sim_task_hide_req *req)
+{
+    if (!req || (req->enable != 0U && req->enable != 1U)) return -EINVAL;
+    task_hide_active = req->enable != 0U;
+    req->out_active = task_hide_active ? 1U : 0U;
+    return 0;
+}
 void sgame_fixture_udp_count(uint32_t count) { udp_return_count = count; }
 long sgame_sim_udp_init(struct udp_cap_init_req *req)
 {
@@ -283,6 +290,7 @@ void sgame_fixture_reset(void)
     mutable_packet = NULL;
     mutable_extra = NULL;
     udp_running = false;
+    task_hide_active = false;
     udp_return_count = UDP_CAP_READ_MAX;
     g_kgsl_query_ready = false;
     g_kgsl_query_info = NULL;
@@ -344,6 +352,13 @@ static void test_protocol(void)
     memory_error = -ESRCH;
     assert(dispatch(&p, NULL, 0) == -ESRCH);
     assert(!p.payload.get_tls.out_tls);
+    p = packet(SGAME_SIM_COMMAND_TASK_HIDE);
+    p.payload.task_hide.enable = 1;
+    assert(!dispatch(&p, NULL, 0) && p.payload.task_hide.out_active == 1 && task_hide_active);
+    p.payload.task_hide.enable = 0;
+    assert(!dispatch(&p, NULL, 0) && p.payload.task_hide.out_active == 0 && !task_hide_active);
+    p.payload.task_hide.enable = 2;
+    assert(dispatch(&p, NULL, 0) == -EINVAL && !p.payload.task_hide.out_active);
     mutable_packet = NULL;
 }
 static void test_target_file_and_info(void)

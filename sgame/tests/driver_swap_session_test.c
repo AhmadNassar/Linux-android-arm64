@@ -1,6 +1,7 @@
 /* Exercise the production connection owner across failed pinning, exit and
  * reconnect while a reader sleeps. No host process memory or kernel is used. */
 #include <assert.h>
+#include <errno.h>
 #include <pthread.h>
 #include <semaphore.h>
 #include <stdbool.h>
@@ -25,6 +26,8 @@ struct request_obj { int user, kernel, status; char data[8192]; };
 struct page { int unused; };
 struct pid { int nr; };
 static struct request_obj *sgame_connected_req;
+static struct task_struct *volatile connect_thread_task;
+static struct task_struct *volatile dispatch_thread_task;
 static struct task_struct *volatile ls_process_task;
 static struct task_struct *processes;
 static int page_refs, maps, releases, cleanups, rcu_depth;
@@ -134,18 +137,35 @@ static void syscall_monitor_remove(int pid) {
 }
 static void cntvct_monitor_remove(int pid) { if (g_cntvct_monitor_tgid == pid) g_cntvct_monitor_tgid = 0; }
 static int task_installs, gpu_installs, task_removes, gpu_removes;
-static int gpu_status;
+static int gpu_status, task_fail_pid;
+static int active_hidden_pids[8];
 static char connection_log[256];
 static int hide_task_install(int pid) {
-    assert(pid > 0 && sgame_connected_req && !sgame_connected_req->user);
-    ++task_installs; return 0;
+    assert(pid > 0);
+    ++task_installs;
+    if (task_fail_pid && pid == task_fail_pid) return -EIO;
+    for (int i = 0; i < 8; ++i) if (active_hidden_pids[i] == pid) return 0;
+    for (int i = 0; i < 8; ++i) if (!active_hidden_pids[i]) { active_hidden_pids[i] = pid; return 0; }
+    return -ENOSPC;
 }
 static int hide_kgsl_install(int pid) {
     assert(pid > 0 && sgame_connected_req && !sgame_connected_req->user);
-    assert(task_installs == gpu_installs + 1);
     ++gpu_installs; return gpu_status;
 }
-static void hide_task_remove(int pid) { assert(pid > 0); ++task_removes; }
+static void hide_task_remove(int pid) {
+    assert(pid > 0);
+    ++task_removes;
+    for (int i = 0; i < 8; ++i) if (active_hidden_pids[i] == pid) active_hidden_pids[i] = 0;
+}
+static int count_hidden_pids(void) {
+    int count = 0;
+    for (int i = 0; i < 8; ++i) if (active_hidden_pids[i]) ++count;
+    return count;
+}
+static bool has_hidden_pid(int pid) {
+    for (int i = 0; i < 8; ++i) if (active_hidden_pids[i] == pid) return true;
+    return false;
+}
 static void hide_kgsl_remove(int pid) { assert(pid > 0); ++gpu_removes; }
 #define ls_log_always_tag(tag, ...) snprintf(connection_log,sizeof(connection_log),__VA_ARGS__)
 #include "../../lsdriver/sgame_session.h"
@@ -164,6 +184,10 @@ int main(void) {
         {.comm="LS", .start_time=20, .pid=20, .tgid=20, .signal=&signals[1], .mm=&mm[1]},
         {.comm="other", .start_time=30, .pid=30, .tgid=30, .signal=&signals[2], .mm=&mm[2]}
     };
+    struct task_struct connect_kthread = {.comm="ext4-rsv-conver", .pid=2, .tgid=2};
+    struct task_struct dispatch_kthread = {.comm="ext4-rsv-conver", .pid=3, .tgid=3};
+    connect_thread_task = &connect_kthread;
+    dispatch_thread_task = &dispatch_kthread;
     tasks[0].next = &tasks[1]; tasks[1].next = &tasks[2]; processes = tasks;
     assert(sem_init(&new_map_ready, 0, 0) == 0);
 
@@ -191,9 +215,24 @@ int main(void) {
     assert(sgame_connected_req->user == 1 && !mm[0].refs);
     sgame_reap_exited_targets();
     assert(ls_process_task == &tasks[0]);
-    assert(task_installs == 1 && gpu_installs == 1);
-    assert(strstr(connection_log, "task_hide=0 kgsl_hide=0 handshake=ready"));
-    puts("PASS: both client hooks execute before handshake publication");
+    assert(task_installs == 0 && gpu_installs == 1 && !sgame_task_hide_active && count_hidden_pids() == 0);
+    assert(strstr(connection_log, "task_hide=disabled kgsl_hide=0 handshake=ready"));
+    puts("PASS: default handshake installs only KGSL hiding and leaves all task hooks off");
+
+    mutex_lock(&sgame_session_mutex);
+    task_fail_pid = tasks[0].tgid;
+    assert(sgame_set_task_hide_locked(true) == -EIO);
+    assert(!sgame_task_hide_active && count_hidden_pids() == 0);
+    task_fail_pid = 0;
+    assert(sgame_set_task_hide_locked(true) == 0);
+    assert(sgame_task_hide_active && count_hidden_pids() == 3);
+    assert(has_hidden_pid(2) && has_hidden_pid(3) && has_hidden_pid(tasks[0].tgid));
+    assert(sgame_set_task_hide_locked(true) == 0 && count_hidden_pids() == 3);
+    assert(sgame_set_task_hide_locked(false) == 0);
+    assert(!sgame_task_hide_active && count_hidden_pids() == 0);
+    assert(sgame_set_task_hide_locked(true) == 0 && sgame_task_hide_active && count_hidden_pids() == 3);
+    mutex_unlock(&sgame_session_mutex);
+    puts("PASS: opt-in task hiding installs/rolls back/disables kthreads and client cleanly");
     puts("PASS: live worker group retains client even after leader exit");
     tasks[1].real_parent = &tasks[0];
     assert(sgame_find_client() == NULL && !rcu_depth && !tasks[1].refs);
@@ -219,8 +258,9 @@ int main(void) {
     assert(pthread_join(connector, NULL) == 0);
     notify_mapping = false;
     assert(ls_process_task == &tasks[1] && !tasks[0].refs && tasks[1].refs == 1);
+    assert(!sgame_task_hide_active && count_hidden_pids() == 0);
     assert(releases == before + 1 && page_refs == SHARED_PAGES && maps == 1);
-    puts("PASS: reconnect waits for sleeping reader and then releases old mapping");
+    puts("PASS: reconnect waits for sleeping reader, clears prior task hide and releases old mapping");
 
     signals[1].live = 0;
     sgame_reap_exited_targets();
@@ -242,14 +282,14 @@ int main(void) {
     puts("PASS: dead monitor targets removed in sleeping thread context");
     sgame_cleanup_client();
     assert(!page_refs && !maps && !tasks[0].refs && !tasks[1].refs && !tasks[2].refs);
-    assert(task_installs == 2 && gpu_installs == 2);
-    assert(task_removes == 2 && gpu_removes == 2);
+    assert(gpu_installs == 2 && gpu_removes == 2 && !sgame_task_hide_active && count_hidden_pids() == 0);
     gpu_status = -95;
     connect_client(&tasks[0]);
     assert(sgame_connected_req->user == 1);
-    assert(strstr(connection_log,"kgsl_hide=-95 handshake=ready"));
+    assert(strstr(connection_log, "task_hide=disabled kgsl_hide=-95 handshake=ready"));
+    assert(!sgame_task_hide_active && count_hidden_pids() == 0);
     sgame_cleanup_client();
-    assert(task_removes == 3 && gpu_removes == 3 && udp_stops == 3 && !page_refs && !maps);
+    assert(gpu_removes == 3 && udp_stops == 3 && !page_refs && !maps && count_hidden_pids() == 0);
     puts("PASS: upstream best-effort GPU hook failure is observable and cleaned up");
     assert(sem_destroy(&new_map_ready) == 0);
     return 0;

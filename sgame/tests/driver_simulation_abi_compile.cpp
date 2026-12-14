@@ -4,6 +4,7 @@
 
 static_assert(sizeof(sgame_sim_header) == 16);
 static_assert(sizeof(sgame_sim_caps) == 32);
+static_assert(sizeof(sgame_sim_task_hide_req) == 8);
 static_assert(sizeof(sgame_sim_packet) == 1312);
 static_assert(sizeof(mem_get_tls_req) == 16);
 static_assert(sizeof(mem_get_thread_tids_req) == 1296);

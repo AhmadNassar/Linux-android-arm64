@@ -19,7 +19,7 @@
     "lsdriver/arm64_dptdbg.h": "Retain project page-table allocation provenance and 5.10 compatibility with upstream locking and CFI fixes.",
     "lsdriver/arm64_stepdbg.h": "Retain native step hooks on 5.10 through 6.12; adapt 6.18 direct EL0 step dispatch while preserving native uprobe precedence, thread scopes, replay filtering and teardown.",
     "lsdriver/hide_task.h": "Hook __arm64_sys_kill under g_hidden_tgids so kill(pid, 0) returns -ESRCH consistently with pidfd_open for hidden TGIDs while forwarding non-zero signals and pid <= 0 natively; reset fn_proc_pid_readdir across hook teardown and reinstall.",
-    "lsdriver/Makefile": "Retain project simulation/UDP capture objects and target Kbuild PAC/BTI/SCS settings; follow upstream removal of CPU rendering object links."
+    "lsdriver/Makefile": "Retain project simulation/UDP capture/futex continuation objects and target Kbuild PAC/BTI/SCS settings; follow upstream removal of CPU rendering object links."
   },
   "previous_upstream_commit": "b1269c2d30253b60a5c016550c941063c94cd7ce",
   "cpu_render": "disabled-upstream",

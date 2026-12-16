@@ -12,6 +12,7 @@ int sgame_sim_dispatch(void *buffer, size_t buffer_bytes,
     struct sgame_sim_packet local;
     uint32_t bytes;
     uint32_t *excluded = NULL;
+    struct dfm_futex_thread *futex_snapshot = NULL;
     int ret;
 
     if (buffer_bytes < sizeof(local.header))
@@ -43,10 +44,20 @@ int sgame_sim_dispatch(void *buffer, size_t buffer_bytes,
         if (excluded_bytes > extra_bytes)
             return -EMSGSIZE;
         if (excluded_bytes) {
+            if (!extra)
+                return -EMSGSIZE;
             excluded = kmemdup(extra, excluded_bytes, GFP_KERNEL);
             if (!excluded)
                 return -ENOMEM;
         }
+    } else if (local.header.command == MEM_IOC_FUTEX_VALIDATE) {
+        if (local.payload.futex_validate.snapshot)
+            return -EINVAL;
+        if (!extra || extra_bytes < sizeof(*futex_snapshot))
+            return -EMSGSIZE;
+        futex_snapshot = kmemdup(extra, sizeof(*futex_snapshot), GFP_KERNEL);
+        if (!futex_snapshot)
+            return -ENOMEM;
     }
 
     switch (local.header.command) {
@@ -87,11 +98,21 @@ int sgame_sim_dispatch(void *buffer, size_t buffer_bytes,
     case UDP_IOC_STOP:
         ret = sgame_sim_udp_stop();
         break;
+    case MEM_IOC_FUTEX_WAITERS:
+        ret = sgame_sim_futex_waiters(&local.payload.futex_waiters, extra, extra_bytes);
+        break;
+    case MEM_IOC_FUTEX_VALIDATE:
+        ret = sgame_sim_futex_validate(&local.payload.futex_validate, futex_snapshot);
+        break;
     default:
         ret = -ENOTTY;
         break;
     }
     kfree(excluded);
+    if (futex_snapshot) {
+        memset(futex_snapshot, 0, sizeof(*futex_snapshot));
+        kfree(futex_snapshot);
+    }
     /* KGSL returns diagnostic stage information even on infrastructure errors.
      * Other failed queries have no defined output and must not retain old data. */
     if (ret && local.header.command != DFM_IOCTL_KGSL_QUERY)

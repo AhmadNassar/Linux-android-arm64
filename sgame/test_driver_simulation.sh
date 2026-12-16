@@ -29,6 +29,18 @@ PY
 "$OUT_DIR/environment-510-test"
 "$SIM_CC" -std=gnu11 "${SIM_FLAGS[@]}" sgame/tests/driver_vma_name_510_test.c -o "$OUT_DIR/vma-name-510-test"
 "$OUT_DIR/vma-name-510-test"
+for shift in 12 14; do
+    "$SIM_CC" -std=gnu11 "${SIM_FLAGS[@]}" -DPAGE_SHIFT="$shift" \
+        sgame/tests/driver_mapping_test.c -o "$OUT_DIR/mapping-test-$shift"
+    "$OUT_DIR/mapping-test-$shift"
+done
+for cfg in "1:0" "0:0" "0:1"; do
+    legacy="${cfg%%:*}"; fptype="${cfg##*:}"
+    "$SIM_CC" -std=gnu11 "${SIM_FLAGS[@]}" \
+        -DSGAME_FUTEX_LEGACY_STATE="$legacy" -DSGAME_FUTEX_CHECK_FP_TYPE="$fptype" \
+        sgame/tests/driver_futex_test.c -o "$OUT_DIR/futex-test-$legacy-$fptype"
+    "$OUT_DIR/futex-test-$legacy-$fptype"
+done
 "$SIM_CC" -std=gnu11 "${SIM_FLAGS[@]}" -DSGAME_SIM_TEST_LIBRARY \
     -c sgame/tests/driver_simulation_test.c -o "$OUT_DIR/fixture.o"
 "$SIM_CXX" -std=c++20 "${SIM_FLAGS[@]}" -pthread -Iandroid/jni \

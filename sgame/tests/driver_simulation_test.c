@@ -267,6 +267,35 @@ long sgame_sim_udp_read_v2(struct udp_cap_read_v2_req *req, void *out, size_t by
     return 0;
 }
 long sgame_sim_udp_stop(void) { udp_running = false; return 0; }
+static uint32_t futex_return_count = 1;
+static int futex_validate_result;
+void sgame_fixture_futex_count(uint32_t count) { futex_return_count = count; }
+void sgame_fixture_futex_validate_result(int res) { futex_validate_result = res; }
+long sgame_sim_futex_waiters(struct dfm_futex_waiters_req *req, void *out, size_t bytes)
+{
+    if (req->out_threads || !req->capacity || req->capacity > DFM_FUTEX_MAX_THREADS) return -EINVAL;
+    if (!out || bytes < req->capacity * sizeof(struct dfm_futex_thread)) return -EMSGSIZE;
+    struct dfm_futex_thread *arr = out;
+    for (uint32_t i = 0; i < req->capacity && i < futex_return_count; ++i) {
+        memset(&arr[i], 0, sizeof(arr[i]));
+        arr[i].pid = req->pid; arr[i].tid = (int32_t)(500 + i);
+        arr[i].x[20] = 0xdead0000ULL + i; arr[i].context_id = 7; arr[i].sequence = 99;
+        arr[i].syscall_nr = 98;
+    }
+    req->out_count = futex_return_count;
+    return 0;
+}
+long sgame_sim_futex_validate(struct dfm_futex_validate_req *req, const struct dfm_futex_thread *snap)
+{
+    if (req->snapshot || !snap) return -EINVAL;
+    if (mutable_extra) {
+        assert((const void *)snap != (const void *)mutable_extra);
+        memset(mutable_extra, 0, sizeof(*snap));
+    }
+    assert(snap->pid == req->pid && snap->tid == 500 && snap->x[20] == 0xdead0000ULL);
+    return futex_validate_result;
+}
+void sgame_sim_futex_reset(void) {}
 
 void sgame_fixture_reset(void)
 {
@@ -292,6 +321,8 @@ void sgame_fixture_reset(void)
     udp_running = false;
     task_hide_active = false;
     udp_return_count = UDP_CAP_READ_MAX;
+    futex_return_count = 1;
+    futex_validate_result = 0;
     g_kgsl_query_ready = false;
     g_kgsl_query_info = NULL;
 }
@@ -359,6 +390,24 @@ static void test_protocol(void)
     assert(!dispatch(&p, NULL, 0) && p.payload.task_hide.out_active == 0 && !task_hide_active);
     p.payload.task_hide.enable = 2;
     assert(dispatch(&p, NULL, 0) == -EINVAL && !p.payload.task_hide.out_active);
+    struct dfm_futex_thread ft[2];
+    memset(ft, 0, sizeof(ft));
+    p = packet(MEM_IOC_FUTEX_WAITERS);
+    p.payload.futex_waiters.version = DFM_FUTEX_ABI_VERSION;
+    p.payload.futex_waiters.pid = 77; p.payload.futex_waiters.capacity = 2;
+    assert(dispatch(&p, ft, sizeof(ft) - 1) == -EMSGSIZE);
+    p.payload.futex_waiters.version = DFM_FUTEX_ABI_VERSION;
+    p.payload.futex_waiters.pid = 77; p.payload.futex_waiters.capacity = 2;
+    assert(!dispatch(&p, ft, sizeof(ft)) && p.payload.futex_waiters.out_count == 1 && ft[0].tid == 500);
+    p = packet(MEM_IOC_FUTEX_VALIDATE);
+    p.payload.futex_validate.version = DFM_FUTEX_ABI_VERSION; p.payload.futex_validate.pid = 77;
+    p.payload.futex_validate.snapshot = 0x10;
+    assert(dispatch(&p, &ft[0], sizeof(ft[0])) == -EINVAL);
+    p.payload.futex_validate.snapshot = 0;
+    assert(dispatch(&p, &ft[0], sizeof(ft[0]) - 1) == -EMSGSIZE);
+    mutable_extra = (uint32_t *)&ft[0];
+    assert(!dispatch(&p, &ft[0], sizeof(ft[0])));
+    mutable_extra = NULL;
     mutable_packet = NULL;
 }
 static void test_target_file_and_info(void)

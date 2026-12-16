@@ -121,8 +121,9 @@ static void *vmap(struct page **pages, int count, int flags, int prot) {
 }
 static void vunmap(void *mapping) { free(mapping); --maps; ++releases; assert(maps >= 0); }
 static void sgame_vmem_drop_mm(void) {}
-static int udp_stops;
+static int udp_stops, futex_resets;
 static long sgame_sim_udp_stop(void) { ++udp_stops; return 0; }
+static void sgame_sim_futex_reset(void) { ++futex_resets; }
 static void v_touch_destroy(void) { ++cleanups; }
 static void v_gnss_destroy(void) {}
 static void v_gyro_destroy(void) {}
@@ -265,7 +266,7 @@ int main(void) {
     signals[1].live = 0;
     sgame_reap_exited_targets();
     assert(!ls_process_task && !sgame_connected_req && !page_refs && !maps && !tasks[1].refs);
-    assert(cleanups == 2 && udp_stops == 2);
+    assert(cleanups == 2 && udp_stops == 2 && futex_resets == 2);
     puts("PASS: last worker exit releases request mapping, pages and client task");
     assert(sgame_find_client() == NULL && rcu_depth == 0);
     sgame_client_start_time = 0;
@@ -289,7 +290,7 @@ int main(void) {
     assert(strstr(connection_log, "task_hide=disabled kgsl_hide=-95 handshake=ready"));
     assert(!sgame_task_hide_active && count_hidden_pids() == 0);
     sgame_cleanup_client();
-    assert(gpu_removes == 3 && udp_stops == 3 && !page_refs && !maps && count_hidden_pids() == 0);
+    assert(gpu_removes == 3 && udp_stops == 3 && futex_resets == 3 && !page_refs && !maps && count_hidden_pids() == 0);
     puts("PASS: upstream best-effort GPU hook failure is observable and cleaned up");
     assert(sem_destroy(&new_map_ready) == 0);
     return 0;

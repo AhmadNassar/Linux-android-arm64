@@ -8,6 +8,7 @@ lsdriver-y := lsdriver_main.o \
               sgame_simulation/kgsl.o \
               sgame_simulation/symbols.o \
               sgame_simulation/udp_capture.o \
+              sgame_simulation/futex.o \
 			  arm64_encode/arm64_encode.o \
 			  arm64_decode/arm64_decode.o \
 			  arm64_decode/arm64_decode_immediate.o \

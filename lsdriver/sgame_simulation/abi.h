@@ -3,12 +3,13 @@
 
 #include "upstream_abi.h"
 #include "udp_abi.h"
+#include "futex_abi.h"
 #ifdef __KERNEL__
 #include "../sgame_read_mode.h"
 #endif
 
-#define SGAME_SIM_VERSION "1.3.0"
-#define SGAME_SIM_VERSION_CODE 0x00010300U
+#define SGAME_SIM_VERSION "1.4.0"
+#define SGAME_SIM_VERSION_CODE 0x00010400U
 #define SGAME_SIM_ABI_VERSION 1U
 #define SGAME_SIM_REQUEST_OP 0x53494dU /* SIM; outside the author's operation IDs */
 #define SGAME_SIM_SHARED_ADDRESS 0x2025827000ULL
@@ -42,8 +43,11 @@
 #define SGAME_SIM_CAP_UDP_CAPTURE   (1ULL << 15)
 #define SGAME_SIM_CAP_UDP_BIND_FD   (1ULL << 16)
 #define SGAME_SIM_CAP_UDP_READ_V2   (1ULL << 17)
-#define SGAME_SIM_CAP_TASK_HIDE     (1ULL << 18)
-#define SGAME_SIM_CAP_ALL           ((1ULL << 19) - 1ULL)
+#define SGAME_SIM_CAP_TASK_HIDE          (1ULL << 18)
+#define SGAME_SIM_CAP_FUTEX_THREADS      (1ULL << 19)
+#define SGAME_SIM_CAP_OBSERVER_LIFETIME  (1ULL << 20)
+#define SGAME_SIM_CAP_DRIVER_MAPPING     (1ULL << 21)
+#define SGAME_SIM_CAP_ALL                ((1ULL << 22) - 1ULL)
 
 /* Capabilities describe implemented commands. Silicon, kernel configuration
  * and vendor KGSL layout availability are reported by the actual query. */
@@ -140,6 +144,8 @@ union sgame_sim_payload {
 #undef SGAME_SIM_MEMBER
     struct dfm_kgsl_query_req kgsl;
     struct sgame_sim_task_hide_req task_hide;
+    struct dfm_futex_waiters_req futex_waiters;
+    struct dfm_futex_validate_req futex_validate;
 };
 
 struct sgame_sim_packet {
@@ -158,6 +164,8 @@ static inline uint32_t sgame_sim_payload_bytes(uint32_t command)
     case UDP_IOC_STOP: return 0;
     case DFM_IOCTL_KGSL_QUERY: return sizeof(struct dfm_kgsl_query_req);
     case SGAME_SIM_COMMAND_TASK_HIDE: return sizeof(struct sgame_sim_task_hide_req);
+    case MEM_IOC_FUTEX_WAITERS: return sizeof(struct dfm_futex_waiters_req);
+    case MEM_IOC_FUTEX_VALIDATE: return sizeof(struct dfm_futex_validate_req);
     default: return 0;
     }
 }

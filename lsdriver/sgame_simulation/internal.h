@@ -3,6 +3,7 @@
 
 #include "abi.h"
 #include "udp_capture.h"
+#include "futex.h"
 
 #ifdef __KERNEL__
 #include <linux/stddef.h>

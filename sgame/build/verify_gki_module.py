@@ -28,7 +28,8 @@ def main():
     if missing:
         raise SystemExit('Module imports missing from kernel exports: ' + ', '.join(missing))
     required = {'get_swap_device', 'swap_duplicate', 'swap_cache_get_folio', 'read_swap_cache_async',
-                'kernel_read', 'vfs_getattr'}
+                'kernel_read', 'vfs_getattr', 'wait_task_inactive', 'put_task_stack', 'get_wchan'}
+    futex_wait = {'futex_wait_queue', 'futex_wait_queue_me', 'futex_do_wait'}
     if tuple(map(int, version.split('.')[:2])) < (6, 0):
         required.remove('swap_cache_get_folio')
         required.update(('lookup_swap_cache', '__lock_page_killable'))
@@ -41,9 +42,9 @@ def main():
         if 'CONFIG_UPROBES=y' in config:
             required.add('uprobe_single_step_handler')
     lookups = {line.split()[-1]: line for line in (output / 'System.map').read_text().splitlines()
-               if line.split() and line.split()[-1] in required | releases}
-    if required - lookups.keys() or not releases & lookups.keys():
-        raise SystemExit('Kernel lacks required Swap/environment runtime symbols')
+               if line.split() and line.split()[-1] in required | releases | futex_wait}
+    if required - lookups.keys() or not releases & lookups.keys() or not futex_wait & lookups.keys():
+        raise SystemExit('Kernel lacks required Swap/environment/futex runtime symbols')
     expected_page = 'CONFIG_ARM64_16K_PAGES=y' if page_size == '16k' else 'CONFIG_ARM64_4K_PAGES=y'
     if expected_page not in config or 'CONFIG_SWAP=y' not in config:
         raise SystemExit('Wrong page size or missing CONFIG_SWAP')

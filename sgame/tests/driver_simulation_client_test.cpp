@@ -8,6 +8,8 @@ extern "C" {
 void sgame_fixture_reset(void);
 void sgame_fixture_memory_error(int error);
 void sgame_fixture_udp_count(uint32_t count);
+void sgame_fixture_futex_count(uint32_t count);
+void sgame_fixture_futex_validate_result(int res);
 }
 
 class FixtureDriver {
@@ -93,6 +95,9 @@ int main()
         assert(!client.capabilities(caps));
         assert(caps.version_code == SGAME_SIM_VERSION_CODE && caps.packet_bytes == 1312);
         assert((caps.capabilities & SGAME_SIM_CAP_TASK_HIDE) != 0);
+        assert((caps.capabilities & SGAME_SIM_CAP_FUTEX_THREADS) != 0);
+        assert((caps.capabilities & SGAME_SIM_CAP_OBSERVER_LIFETIME) != 0);
+        assert((caps.capabilities & SGAME_SIM_CAP_DRIVER_MAPPING) != 0);
         sgame_sim_task_hide_req hide {};
         hide.enable = 1;
         assert(!client.set_task_hide(hide) && hide.out_active == 1);
@@ -172,6 +177,24 @@ int main()
         sgame_fixture_udp_count(UDP_CAP_READ_MAX + 1);
         assert(client.udp_read(legacy, packets) == -EPROTO);
         assert(!client.udp_stop());
+        dfm_futex_thread waiters[2] {};
+        dfm_futex_waiters_req wreq {};
+        wreq.version = DFM_FUTEX_ABI_VERSION; wreq.pid = 77; wreq.capacity = 2;
+        assert(!client.futex_waiters(wreq, waiters) && wreq.out_count == 1 && waiters[0].x[20] == 0xdead0000ULL);
+        /* Shared scratch is scrubbed after copying register snapshots out. */
+        assert(driver.shared.vmem_info[0] == 0);
+        dfm_futex_validate_req vreq {};
+        vreq.version = DFM_FUTEX_ABI_VERSION; vreq.pid = 77;
+        assert(!client.futex_validate(vreq, waiters[0]));
+        sgame_fixture_futex_validate_result(-EAGAIN);
+        assert(client.futex_validate(vreq, waiters[0]) == -EAGAIN);
+        vreq.snapshot = 1;
+        assert(client.futex_validate(vreq, waiters[0]) == -EINVAL);
+        wreq.out_threads = 1;
+        assert(client.futex_waiters(wreq, waiters) == -EINVAL);
+        wreq.out_threads = 0;
+        sgame_fixture_futex_count(3);
+        assert(client.futex_waiters(wreq, waiters) == -EPROTO);
     }
     sgame_fixture_reset();
     {

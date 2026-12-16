@@ -25,6 +25,7 @@ static void sgame_core_exit(void)
     sgame_stop_thread(&dispatch_thread_task);
     sgame_cleanup_client();
     sgame_sim_udp_exit();
+    sgame_sim_futex_reset();
     signal_unregister();
     inline_hook_remove_all();
     if (sgame_physical_ready) {

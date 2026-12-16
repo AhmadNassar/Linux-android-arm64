@@ -78,13 +78,32 @@ public:
 
     /* IDs must be positive, sorted and unique, as in enkernel. The kernel
      * snapshots all IDs before acquiring the target's one file reference. */
+    /* out_threads stays zero on this transport; snapshots return via scratch. */
+    int futex_waiters(dfm_futex_waiters_req &req, dfm_futex_thread *threads)
+    {
+        if (!threads || req.out_threads || !req.capacity ||
+            req.capacity > DFM_FUTEX_MAX_THREADS)
+            return -EINVAL;
+        return exchange(MEM_IOC_FUTEX_WAITERS, &req, sizeof(req),
+                        nullptr, 0, threads, req.capacity, sizeof(*threads));
+    }
+
+    /* snapshot stays zero on this transport; the caller copy uses scratch. */
+    int futex_validate(dfm_futex_validate_req &req, const dfm_futex_thread &snapshot)
+    {
+        if (req.snapshot)
+            return -EINVAL;
+        return exchange(MEM_IOC_FUTEX_VALIDATE, &req, sizeof(req),
+                        &snapshot, sizeof(snapshot));
+    }
+
     int kgsl_query(dfm_kgsl_query_req &req, const uint32_t *excluded = nullptr)
     {
         if (req.excluded_ids || req.excluded_count > DFM_KGSL_QUERY_MAX_EXCLUDED_IDS ||
             (req.excluded_count && !excluded))
             return -EINVAL;
         return exchange(DFM_IOCTL_KGSL_QUERY, &req, sizeof(req),
-                        excluded, req.excluded_count);
+                        excluded, req.excluded_count * sizeof(*excluded));
     }
 
 private:
@@ -93,15 +112,27 @@ private:
     {
         if (!packets || req.buf || !req.max_count || req.max_count > UDP_CAP_READ_MAX)
             return -EINVAL;
-        return exchange(command, &req, sizeof(req), nullptr, 0, packets, req.max_count);
+        return exchange(command, &req, sizeof(req), nullptr, 0,
+                        packets, req.max_count, sizeof(*packets));
+    }
+
+    static uint32_t extra_received_count(uint32_t command, const void *payload)
+    {
+        if (command == UDP_IOC_READ)
+            return static_cast<const udp_cap_read_req *>(payload)->out_count;
+        if (command == UDP_IOC_READ_V2)
+            return static_cast<const udp_cap_read_v2_req *>(payload)->out_count;
+        return static_cast<const dfm_futex_waiters_req *>(payload)->out_count;
     }
 
     int exchange(uint32_t command, void *payload, uint32_t bytes,
-                 const uint32_t *excluded = nullptr, uint32_t count = 0,
-                 udp_cap_packet *packets = nullptr, uint32_t capacity = 0)
+                 const void *extra_in = nullptr, size_t extra_in_bytes = 0,
+                 void *extra_out = nullptr, uint32_t extra_out_capacity = 0,
+                 size_t extra_out_stride = 0)
     {
         static_assert(sizeof(shared_->vmemrw_info.user_buffer) >= sizeof(sgame_sim_packet));
         static_assert(sizeof(shared_->vmem_info) >= SGAME_SIM_EXTRA_BYTES);
+        static_assert(DFM_FUTEX_MAX_THREADS * sizeof(dfm_futex_thread) <= SGAME_SIM_EXTRA_BYTES);
         static_assert(sizeof(shared_->op) == sizeof(uint32_t));
         std::scoped_lock lock(detail::RequestLock<LegacyDriver>::get(driver_));
         const sgame_sim_header header { SGAME_SIM_ABI_VERSION, command, bytes, 0 };
@@ -110,8 +141,8 @@ private:
         std::memcpy(buffer, &header, sizeof(header));
         if (bytes)
             std::memcpy(buffer + sizeof(header), payload, bytes);
-        if (excluded)
-            std::memcpy(&shared_->vmem_info, excluded, count * sizeof(*excluded));
+        if (extra_in_bytes)
+            std::memcpy(&shared_->vmem_info, extra_in, extra_in_bytes);
         // An old module leaves an unknown operation's status untouched.
         __atomic_store_n(&shared_->status, -ENOTTY, __ATOMIC_RELAXED);
         const uint32_t operation = SGAME_SIM_REQUEST_OP;
@@ -124,16 +155,19 @@ private:
         int status = __atomic_load_n(&shared_->status, __ATOMIC_RELAXED);
         if (bytes)
             std::memcpy(payload, buffer + sizeof(header), bytes);
-        if (!status && packets) {
-            const uint32_t received = command == UDP_IOC_READ
-                ? static_cast<udp_cap_read_req *>(payload)->out_count
-                : static_cast<udp_cap_read_v2_req *>(payload)->out_count;
-            if (received > capacity)
+        if (!status && extra_out) {
+            const uint32_t received = extra_received_count(command, payload);
+            if (received > extra_out_capacity) {
                 status = -EPROTO;
-            else if (received)
-                std::memcpy(packets, &shared_->vmem_info,
-                            received * sizeof(*packets));
+            } else if (received) {
+                const size_t copy_bytes = received * extra_out_stride;
+                std::memcpy(extra_out, &shared_->vmem_info, copy_bytes);
+                if (command == MEM_IOC_FUTEX_WAITERS)
+                    std::memset(&shared_->vmem_info, 0, copy_bytes);
+            }
         }
+        if (command == MEM_IOC_FUTEX_VALIDATE && extra_in_bytes)
+            std::memset(&shared_->vmem_info, 0, extra_in_bytes);
         __atomic_store_n(&shared_->user, 0, __ATOMIC_RELAXED);
         return status;
     }

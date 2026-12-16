@@ -1,5 +1,5 @@
 {
-  "version": "1.3.0",
+  "version": "1.4.0",
   "abi_version": 1,
   "repository": "https://github.com/enenH/enkernel",
   "commit": "1c3eb28b4cae3302714d96716aab55bcaf331fc6",
@@ -20,7 +20,9 @@
     "target process start_boottime identity",
     "one-reference target memfd read8 and AArch64 stat",
     "IPv4 UDP downlink capture, exact target PID/FD binding and versioned 32-packet batches",
-    "optional client/thread task hiding switch"
+    "optional client/thread task hiding switch",
+    "normal-RAM driver mapping identities (VM_MIXEDMAP/VM_PFNMAP) with VM_SHARED|VM_MAYSHARE and RCU page-table walk",
+    "read-only native futex waiter continuation discovery and validation with mm_count-only session lifetimes"
   ],
   "transport": "existing lsdriver shared request; original headers unchanged",
   "target_kernel": "6.1.138",
@@ -108,6 +110,32 @@
       "Target-file references use task/files locks instead of unexported fget_task; exported sock_from_file uses the native 5.10 or 5.15+ signature with CFI preserved.",
       "Kernel UID values are compared directly in the initial namespace, avoiding unexported overflow UID dependencies on 5.10.",
       "Client detach stops capture and releases PID/socket references; module shutdown also frees the packet pool and staging area."
+    ]
+  },
+  "mapping_update": {
+    "repository": "https://github.com/enenH/enkernel",
+    "commit": "679dc8a3d914b0942979ef9232af125566a93542",
+    "source_files": [
+      "mem.c",
+      "abi.h"
+    ],
+    "summary": "Reject only VM_HUGETLB by VMA flag; validate leaf MT_NORMAL/MT_NORMAL_NC/MT_NORMAL_TAGGED without dereferencing PFNs; report VM_SHARED|VM_MAYSHARE; wrap full walk in RCU."
+  },
+  "futex_continuations": {
+    "repository": "https://github.com/enenH/enkernel",
+    "commit": "82d88ed6b09686938279626ead25fac9db51a2b0",
+    "source_files": [
+      "futex.c",
+      "abi.h"
+    ],
+    "max_threads": 64,
+    "task_limit": 1024,
+    "transport": "Original MEM_IOC_FUTEX_WAITERS/VALIDATE tags and layouts; out_threads and snapshot stay zero and travel in mapped vmem_info scratch.",
+    "adaptations": [
+      "Single active client context protected by futex_context_lock and reset on client detach and module exit.",
+      "Retains mm identity via mmgrab/mmdrop without holding mm_users between queries.",
+      "Resolves wait_task_inactive, put_task_stack and get_wchan via CFI-jump-table-aware sgame_sim_lookup_name; uses exported sprint_symbol via sgame_sim_symbol_span for futex_wait_queue span.",
+      "Uses find_vpid/pid_task lookup matching existing memory.c/udp_capture.c imports and zero-clears transient register buffers before free."
     ]
   }
 }

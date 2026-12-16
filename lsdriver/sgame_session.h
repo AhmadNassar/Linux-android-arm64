@@ -12,6 +12,7 @@
 #include <linux/sched/task.h>
 #include <linux/version.h>
 #include "sgame_simulation/udp_capture.h"
+#include "sgame_simulation/futex.h"
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 5, 0)
 #define SGAME_SESSION_MODERN_GUP 1
 #endif
@@ -90,6 +91,7 @@ static void sgame_release_client(void)
     ls_process_task = NULL;
     if (owner) {
         sgame_sim_udp_stop();
+        sgame_sim_futex_reset();
         hide_kgsl_remove(owner->tgid);
         if (sgame_task_hide_active) sgame_disable_task_hide_locked(owner);
         v_touch_destroy();

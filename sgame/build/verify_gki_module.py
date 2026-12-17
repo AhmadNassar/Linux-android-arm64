@@ -29,7 +29,10 @@ def main():
         raise SystemExit('Module imports missing from kernel exports: ' + ', '.join(missing))
     required = {'get_swap_device', 'swap_duplicate', 'swap_cache_get_folio', 'read_swap_cache_async',
                 'kernel_read', 'vfs_getattr', 'wait_task_inactive', 'put_task_stack', 'get_wchan'}
-    futex_wait = {'futex_wait_queue', 'futex_wait_queue_me', 'futex_do_wait'}
+    futex_wait = {
+        'futex_wait_queue', 'futex_wait_queue_me', 'futex_do_wait',
+        '__futex_wait', 'futex_wait', 'do_futex',
+    }
     if tuple(map(int, version.split('.')[:2])) < (6, 0):
         required.remove('swap_cache_get_folio')
         required.update(('lookup_swap_cache', '__lock_page_killable'))

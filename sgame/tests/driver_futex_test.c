@@ -89,7 +89,10 @@ static struct task_struct *g_tasks[16];
 static int g_ntasks;
 static int g_rcu, g_allocs, g_fail_alloc;
 static bool g_has_inactive = true, g_has_put_stack = true, g_has_wchan = true;
-static bool g_has_wait_queue = true, g_use_cfi_jt = true, g_span_ok = true;
+static bool g_has_wait_queue = true, g_has_wait_queue_me = false;
+static bool g_has_futex_wait = false, g_has_futex_wait_cold = false;
+static bool g_alias_do_futex = false, g_bad_wait_queue_offset = false;
+static bool g_use_cfi_jt = true, g_span_ok = true;
 static unsigned long g_cookie_before = 42, g_cookie_after = 42;
 static int g_inactive_calls;
 static unsigned long g_wchan_val = 0x10010;
@@ -199,18 +202,43 @@ unsigned long sgame_sim_lookup_name(const char *name)
     if (!strcmp(name, "futex_wait_queue"))
         return g_has_wait_queue ? 0x10000UL : 0;
     if (!strcmp(name, "futex_wait_queue_me"))
-        return (!g_has_wait_queue) ? 0x10000UL : 0;
+        return g_has_wait_queue_me ? 0x10000UL : 0;
+    if (!strcmp(name, "futex_wait"))
+        return g_has_futex_wait ? 0x11000UL : 0;
+    if (!strcmp(name, "futex_wait.cold"))
+        return g_has_futex_wait_cold ? 0x12000UL : 0;
+    if (!strcmp(name, "do_futex"))
+        return g_alias_do_futex ? 0x11000UL : 0;
     return 0;
 }
 int sgame_sim_symbol_span(unsigned long addr, unsigned long *size, unsigned long *offset)
 {
-    if (!g_span_ok || addr != 0x10000UL) return 0;
-    *size = 0x80;
-    *offset = 0;
-    return 1;
+    if (!g_span_ok) return 0;
+    if (addr == 0x10000UL) {
+        *size = 0x80;
+        *offset = g_bad_wait_queue_offset ? 4 : 0;
+        return 1;
+    }
+    if (addr == 0x11000UL) {
+        *size = 0x484;
+        *offset = 0;
+        return 1;
+    }
+    if (addr == 0x12000UL) {
+        *size = 0x40;
+        *offset = 0;
+        return 1;
+    }
+    return 0;
 }
 
 #include "../../lsdriver/sgame_simulation/futex.c"
+
+static void reset_resolved_symbols(void)
+{
+    futex_sleep_span_count = 0;
+    memset(futex_sleep_spans, 0, sizeof(futex_sleep_spans));
+}
 
 static void set_state(struct task_struct *t, unsigned int st)
 {
@@ -284,9 +312,14 @@ int main(void)
     /* Context retains mm_count only (mm1.users stays 1, mm1.count becomes 2) */
     assert(mm1.users == 1 && mm1.count == 2 && leader.refs == 2);
 
-    /* Fallback to futex_wait_queue_me */
+    /* No sleep symbol present -> -EOPNOTSUPP */
     g_has_wait_queue = false;
+    g_has_wait_queue_me = false;
     wreq.operation = DFM_FUTEX_WAKE | DFM_FUTEX_PRIVATE_FLAG;
+    assert(sgame_sim_futex_waiters(&wreq, out, sizeof(out)) == -EOPNOTSUPP);
+
+    /* Fallback to futex_wait_queue_me */
+    g_has_wait_queue_me = true;
     assert(sgame_sim_futex_waiters(&wreq, out, sizeof(out)) == 0);
     assert(wreq.out_count == 2);
     assert(out[0].tid == 101 && out[0].pid == 100 && out[0].tpidrro == 0);
@@ -323,10 +356,45 @@ int main(void)
     assert(sgame_sim_futex_validate(&vreq, &out[0]) == -EAGAIN);
     g_cookie_after = 42;
 
-    /* wchan outside futex_wait_queue -> not matched */
+    /* wchan outside futex_wait_queue_me -> not matched */
     g_wchan_val = 0x20000;
     wreq.operation = DFM_FUTEX_WAKE | DFM_FUTEX_PRIVATE_FLAG;
     assert(sgame_sim_futex_waiters(&wreq, out, sizeof(out)) == 0 && wreq.out_count == 0);
+    g_wchan_val = 0;
+    assert(sgame_sim_futex_waiters(&wreq, out, sizeof(out)) == 0 && wreq.out_count == 0);
+
+    /* Coexisting futex_wait_queue + inlined futex_wait + .cold + aliased do_futex */
+    reset_resolved_symbols();
+    g_has_wait_queue = true;
+    g_has_wait_queue_me = false;
+    g_has_futex_wait = true;
+    g_has_futex_wait_cold = true;
+    g_alias_do_futex = true;
+    g_wchan_val = 0x11158; /* futex_wait+0x158/0x484 */
+    assert(sgame_sim_futex_waiters(&wreq, out, sizeof(out)) == 0 && wreq.out_count == 2);
+    assert(futex_sleep_span_count == 3); /* do_futex alias deduplicated */
+    g_wchan_val = 0x10010; /* futex_wait_queue+0x10/0x80 */
+    assert(sgame_sim_futex_waiters(&wreq, out, sizeof(out)) == 0 && wreq.out_count == 2);
+    g_wchan_val = 0x12010; /* futex_wait.cold+0x10/0x40 */
+    assert(sgame_sim_futex_waiters(&wreq, out, sizeof(out)) == 0 && wreq.out_count == 2);
+    g_wchan_val = 0x11484; /* one past end of futex_wait */
+    assert(sgame_sim_futex_waiters(&wreq, out, sizeof(out)) == 0 && wreq.out_count == 0);
+    g_wchan_val = 0x20000;
+    assert(sgame_sim_futex_waiters(&wreq, out, sizeof(out)) == 0 && wreq.out_count == 0);
+
+    /* Invalid nonzero offset on futex_wait_queue is skipped when another span is valid */
+    reset_resolved_symbols();
+    g_bad_wait_queue_offset = true;
+    g_wchan_val = 0x10010;
+    assert(sgame_sim_futex_waiters(&wreq, out, sizeof(out)) == 0 && wreq.out_count == 0);
+    assert(futex_sleep_span_count == 2);
+    g_wchan_val = 0x11158;
+    assert(sgame_sim_futex_waiters(&wreq, out, sizeof(out)) == 0 && wreq.out_count == 2);
+    g_bad_wait_queue_offset = false;
+    g_alias_do_futex = false;
+    g_has_futex_wait = false;
+    g_has_futex_wait_cold = false;
+    reset_resolved_symbols();
     g_wchan_val = 0x10010;
 
     /* SVE / fp_type / SME / compat rejected */

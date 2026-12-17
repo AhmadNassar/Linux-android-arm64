@@ -134,7 +134,7 @@
     "adaptations": [
       "Single active client context protected by futex_context_lock and reset on client detach and module exit.",
       "Retains mm identity via mmgrab/mmdrop without holding mm_users between queries.",
-      "Resolves wait_task_inactive, put_task_stack and get_wchan via CFI-jump-table-aware sgame_sim_lookup_name; uses exported sprint_symbol via sgame_sim_symbol_span for futex_wait_queue span.",
+      "Resolves wait_task_inactive, put_task_stack and get_wchan via CFI-jump-table-aware sgame_sim_lookup_name; uses exported sprint_symbol via sgame_sim_symbol_span to collect all present futex wait-chain sleep-site spans (covering AutoFDO/LTO inlining into __futex_wait/futex_wait/do_futex and .cold splits).",
       "Uses find_vpid/pid_task lookup matching existing memory.c/udp_capture.c imports and zero-clears transient register buffers before free."
     ]
   }

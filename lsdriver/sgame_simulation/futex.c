@@ -72,12 +72,32 @@ static DEFINE_MUTEX(futex_context_lock);
 static struct futex_context active_context;
 static u64 next_context_id;
 
+struct futex_symbol_span {
+    unsigned long start;
+    unsigned long size;
+};
+
+static const char *const futex_sleep_names[] = {
+    "futex_wait_queue",
+    "futex_wait_queue_me",
+    "futex_do_wait",
+    "__futex_wait",
+    "futex_wait",
+    "futex_wait.cold",
+    "futex_wait_queue.cold",
+    "__futex_wait.cold",
+    "do_futex",
+    "do_futex.cold",
+};
+
+#define SGAME_FUTEX_SLEEP_MAX_SPANS 10U
+
 static DEFINE_MUTEX(futex_symbols_lock);
 static typeof(&wait_task_inactive) futex_wait_inactive_fn;
 static typeof(&put_task_stack) futex_put_stack_fn;
 static typeof(&get_wchan) futex_get_wchan_fn;
-static unsigned long futex_sleep_start;
-static unsigned long futex_sleep_size;
+static struct futex_symbol_span futex_sleep_spans[SGAME_FUTEX_SLEEP_MAX_SPANS];
+static unsigned int futex_sleep_span_count;
 
 static struct task_struct *futex_find_get_task(pid_t pid)
 {
@@ -172,38 +192,72 @@ static unsigned long futex_callable_symbol(const char *name)
 
 static int resolve_symbols(void)
 {
+    struct futex_symbol_span spans[SGAME_FUTEX_SLEEP_MAX_SPANS];
     typeof(&wait_task_inactive) inactive;
     typeof(&put_task_stack) put_stack;
     typeof(&get_wchan) read_wchan;
-    unsigned long start, size = 0, offset = 0;
+    unsigned int i, j, count = 0;
     int error = 0;
 
-    if (smp_load_acquire(&futex_sleep_size))
+    BUILD_BUG_ON(sizeof(futex_sleep_names) / sizeof(futex_sleep_names[0]) !=
+                 SGAME_FUTEX_SLEEP_MAX_SPANS);
+    if (smp_load_acquire(&futex_sleep_span_count))
         return 0;
     mutex_lock(&futex_symbols_lock);
-    if (futex_sleep_size)
+    if (futex_sleep_span_count)
         goto out;
     inactive = (void *)futex_callable_symbol("wait_task_inactive");
     put_stack = (void *)futex_callable_symbol("put_task_stack");
     read_wchan = (void *)futex_callable_symbol("get_wchan");
-    start = sgame_sim_lookup_name("futex_wait_queue");
-    if (!start)
-        start = sgame_sim_lookup_name("futex_wait_queue_me");
-    if (!start)
-        start = sgame_sim_lookup_name("futex_do_wait");
-    if (!inactive || !put_stack || !read_wchan || !start ||
-        !sgame_sim_symbol_span(start, &size, &offset) || offset || !size) {
+    /* Collect every present wait-chain sleep-site span: AutoFDO/LTO kernels
+     * can inline futex_wait_queue into __futex_wait/futex_wait/do_futex (or
+     * split a .cold section) while keeping an out-of-line futex_wait_queue. */
+    for (i = 0; i < SGAME_FUTEX_SLEEP_MAX_SPANS; ++i) {
+        unsigned long start, size = 0, offset = 0;
+        bool duplicate = false;
+
+        start = sgame_sim_lookup_name(futex_sleep_names[i]);
+        if (!start || !sgame_sim_symbol_span(start, &size, &offset) ||
+            offset || !size)
+            continue;
+        for (j = 0; j < count; ++j) {
+            if (spans[j].start == start && spans[j].size == size) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (!duplicate) {
+            spans[count].start = start;
+            spans[count].size = size;
+            ++count;
+        }
+    }
+    if (!inactive || !put_stack || !read_wchan || !count) {
         error = -EOPNOTSUPP;
         goto out;
     }
     futex_wait_inactive_fn = inactive;
     futex_put_stack_fn = put_stack;
     futex_get_wchan_fn = read_wchan;
-    futex_sleep_start = start;
-    smp_store_release(&futex_sleep_size, size);
+    memcpy(futex_sleep_spans, spans, count * sizeof(spans[0]));
+    smp_store_release(&futex_sleep_span_count, count);
 out:
     mutex_unlock(&futex_symbols_lock);
     return error;
+}
+
+static bool wchan_in_futex_sleep(unsigned long wchan)
+{
+    unsigned int i, count = smp_load_acquire(&futex_sleep_span_count);
+
+    if (!wchan)
+        return false;
+    for (i = 0; i < count; ++i) {
+        if (wchan >= futex_sleep_spans[i].start &&
+            wchan - futex_sleep_spans[i].start < futex_sleep_spans[i].size)
+            return true;
+    }
+    return false;
 }
 
 static u64 futex_address(u64 address)
@@ -277,8 +331,7 @@ static int sample_waiter(const struct futex_context *context,
         goto out;
     }
     wchan = futex_get_wchan_fn(task);
-    if (wchan < futex_sleep_start ||
-        wchan - futex_sleep_start >= futex_sleep_size)
+    if (!wchan_in_futex_sleep(wchan))
         goto out;
     memcpy(&regs, task_pt_regs(task), sizeof(regs));
     syscall_get_arguments(task, &regs, args);

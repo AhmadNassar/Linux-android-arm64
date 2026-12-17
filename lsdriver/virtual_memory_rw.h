@@ -494,14 +494,11 @@ static int virtual_memory_rw(enum request_op op, pid_t pid, uint64_t vaddr, void
     //参数检查往后移
     if (!buffer || size == 0) return -EINVAL;
 
-    struct mm_struct *mm = sgame_vmem_get_mm(pid);
+    /* DispatchThreadFunction holds sgame_session_mutex across virtual_memory_rw(). */
+    struct mm_struct *mm = sgame_vmem_borrow_mm(pid);
     if (!mm) return -ESRCH;
     if (op == request_op_vmem_read)
-    {
-        int result = sgame_swap_read(mm, (unsigned long)current_vaddr, buffer, size);
-        mmput(mm);
-        return result;
-    }
+        return sgame_swap_read(mm, (unsigned long)current_vaddr, buffer, size);
 
     /* ---------- 逐页循环 ---------- */
     while (bytes_processed < size)
@@ -547,7 +544,6 @@ static int virtual_memory_rw(enum request_op op, pid_t pid, uint64_t vaddr, void
         current_vaddr += bytes_this_page;
     }
 
-    mmput(mm);
     return (bytes_done == 0) ? status : (int)bytes_done;
 }
 

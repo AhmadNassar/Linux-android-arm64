@@ -7,7 +7,7 @@
 #include <string.h>
 
 enum { OK, SWAP, PAGES, PROC, CONNECT, DISPATCH, EXIT_HOOKS, SIGNAL_TRACE };
-struct task_struct { int pid, refs, woken, stopped; };
+struct task_struct { int pid, refs, woken, stopped, nice, fifo_low, fifo; };
 static struct task_struct tasks[3];
 static struct task_struct *volatile connect_thread_task, *volatile dispatch_thread_task;
 static bool sgame_stop_requested, sgame_exit_event;
@@ -64,8 +64,11 @@ static int kthread_stop(struct task_struct *task) {
     assert(sgame_stop_requested && task->refs==1 && !task->stopped);
     task->stopped=1;if(task->woken)--live_threads;return 0;
 }
-static void sched_set_fifo_low(struct task_struct *task) { assert(task->refs==1); }
-static void sched_set_fifo(struct task_struct *task) { assert(task->refs==1); }
+static void sched_set_fifo_low(struct task_struct *task) { assert(task->refs==1); task->fifo_low=1; }
+static void set_user_nice(struct task_struct *task, long nice) {
+    assert(task->refs==1 && nice>=-20 && nice<=19);
+    task->nice=(int)nice;
+}
 static int wake_up_process(struct task_struct *task) {
     assert(created==2 && pages && !hidden && !hide_install_calls && !module_hidden);
     assert(task->refs==1 && !task->woken);task->woken=1;++live_threads;return 1;
@@ -87,6 +90,7 @@ int main(void) {
         bool succeeds=failure==OK || failure==SIGNAL_TRACE;
         if(succeeds) {
             assert(result==0 && module_hidden==1 && live_threads==2 && !hide_install_calls);
+            assert(connect_thread_task->fifo_low==1 && !dispatch_thread_task->fifo && dispatch_thread_task->nice==-5);
             assert(signal_registered == (failure != SIGNAL_TRACE));
             assert(!cleanup_calls && !hook_cleanup);
             if(failure==OK) {

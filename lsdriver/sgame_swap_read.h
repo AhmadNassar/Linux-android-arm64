@@ -201,7 +201,7 @@ static void sgame_vmem_drop_mm(void)
     if (old) mmput(old);
 }
 
-static struct mm_struct *sgame_vmem_get_mm(pid_t pid)
+static __maybe_unused struct mm_struct *sgame_vmem_get_mm(pid_t pid)
 {
     struct mm_struct *mm = NULL, *old;
     unsigned long flags;
@@ -221,6 +221,28 @@ static struct mm_struct *sgame_vmem_get_mm(pid_t pid)
     sgame_cached_mm = mm;
     sgame_cached_pid = pid;
     mmget(mm);
+    spin_unlock_irqrestore(&sgame_mm_lock, flags);
+    if (old) mmput(old);
+    return mm;
+}
+
+/* Caller must hold sgame_session_mutex for the entire duration of use.
+ * sgame_vmem_drop_mm() is serialized by sgame_session_mutex, so cache hits
+ * avoid per-read spin_lock_irqsave and mm_users atomic bounce. */
+static __maybe_unused struct mm_struct *sgame_vmem_borrow_mm(pid_t pid)
+{
+    struct mm_struct *mm, *old;
+    unsigned long flags;
+
+    if (likely(sgame_cached_mm && sgame_cached_pid == pid))
+        return sgame_cached_mm;
+
+    mm = get_mm_by_pid(pid);
+    if (!mm) return NULL;
+    spin_lock_irqsave(&sgame_mm_lock, flags);
+    old = sgame_cached_mm;
+    sgame_cached_mm = mm;
+    sgame_cached_pid = pid;
     spin_unlock_irqrestore(&sgame_mm_lock, flags);
     if (old) mmput(old);
     return mm;
@@ -508,14 +530,109 @@ out_entry:
     return status;
 }
 
+#if defined(__aarch64__) && !defined(SGAME_SWAP_TEST)
+static bool sgame_swap_fast_attr_ok(pteval_t val)
+{
+    pteval_t attr = val & PTE_ATTRINDX_MASK;
+
+    return attr == PTE_ATTRINDX(MT_NORMAL)
+#ifdef MT_NORMAL_TAGGED
+        || attr == PTE_ATTRINDX(MT_NORMAL_TAGGED)
+#endif
+        ;
+}
+#endif
+
+/* Lockless resident-only fast path (caller holds rcu_read_lock()).
+ * Skips mm->mmap_lock, find_vma(), and PTL for normal resident RAM pages so
+ * high-frequency reads do not contend with the target's mmap_write_lock/PTL.
+ * Returns -EAGAIN for any non-resident, swap, special, device, or out-of-range
+ * entry so the existing mmap_read_lock + PTL path handles it identically. */
+static int sgame_swap_read_fast_page(struct mm_struct *mm, unsigned long addr,
+                                     void *buffer, size_t size)
+{
+    pgd_t pgdval;
+    p4d_t p4dval;
+    pud_t pudval;
+    pmd_t pmdval;
+    pte_t *ptep, orig;
+    unsigned long pfn;
+
+#ifndef SGAME_SWAP_TEST
+    if (unlikely(addr >= mm->task_size)) return -EAGAIN;
+#endif
+    pgdval = READ_ONCE(*pgd_offset(mm, addr));
+    if (pgd_none(pgdval) || pgd_bad(pgdval)) return -EAGAIN;
+    p4dval = READ_ONCE(*p4d_offset(&pgdval, addr));
+    if (p4d_none(p4dval) || p4d_bad(p4dval)) return -EAGAIN;
+    pudval = READ_ONCE(*pud_offset(&p4dval, addr));
+    if (pud_none(pudval) || pud_bad(pudval) || pud_leaf(pudval)) return -EAGAIN;
+    pmdval = READ_ONCE(*pmd_offset(&pudval, addr));
+    if (pmd_none(pmdval) || !pmd_present(pmdval)) return -EAGAIN;
+    if (pmd_leaf(pmdval)) {
+#if SGAME_SWAP_TABLE
+        if (pmd_special(pmdval)) return -EAGAIN;
+#else
+        if (pmd_devmap(pmdval)) return -EAGAIN;
+#endif
+#if defined(__aarch64__) && !defined(SGAME_SWAP_TEST)
+        if (pte_special(pmd_pte(pmdval)) || !sgame_swap_fast_attr_ok(pmd_val(pmdval)))
+            return -EAGAIN;
+#endif
+        pfn = pmd_pfn(pmdval) + ((addr & ~PMD_MASK) >> PAGE_SHIFT);
+        return sgame_swap_copy_resident(pfn, addr, buffer, size) ? -EAGAIN : 0;
+    }
+    if (pmd_bad(pmdval)) return -EAGAIN;
+    ptep = pte_offset_kernel(&pmdval, addr);
+    if (!ptep) return -EAGAIN;
+    orig = READ_ONCE(*ptep);
+    if (!pte_present(orig)) return -EAGAIN;
+#if SGAME_SWAP_TABLE
+    if (pte_special(orig)) return -EAGAIN;
+#else
+    if (pte_devmap(orig)) return -EAGAIN;
+#endif
+#if defined(__aarch64__) && !defined(SGAME_SWAP_TEST)
+    if (pte_special(orig) || !sgame_swap_fast_attr_ok(pte_val(orig)))
+        return -EAGAIN;
+#endif
+    return sgame_swap_copy_resident(pte_pfn(orig), addr, buffer, size) ? -EAGAIN : 0;
+}
+
 static int sgame_swap_read(struct mm_struct *mm, unsigned long addr, void *buffer, size_t size)
 {
     size_t processed = 0, done = 0;
     int error = 0, status;
-    u64 before = sgame_swap_stats.swapped, started = ktime_get_ns();
+    u64 before, started;
 
+    rcu_read_lock();
+    while (processed < size) {
+        size_t width = min_t(size_t, PAGE_SIZE - offset_in_page(addr), size - processed);
+
+        if (sgame_swap_read_fast_page(mm, addr, (u8 *)buffer + processed, width))
+            break;
+        ++sgame_swap_stats.resident;
+        done += width;
+        addr += width;
+        processed += width;
+    }
+    rcu_read_unlock();
+    if (likely(processed == size)) {
+        ++sgame_swap_stats.reads;
+        sgame_swap_stats.bytes += done;
+        return (int)done;
+    }
+
+    before = sgame_swap_stats.swapped;
+    started = ktime_get_ns();
     status = mmap_read_lock_killable(mm);
-    if (status) return status;
+    if (status) {
+        if (done) {
+            __builtin_memset((u8 *)buffer + processed, 0, size - processed);
+            return (int)done;
+        }
+        return status;
+    }
     ++sgame_swap_stats.reads;
     while (processed < size) {
         struct vm_area_struct *vma = find_vma(mm, addr);

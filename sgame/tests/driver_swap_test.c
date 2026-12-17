@@ -36,6 +36,9 @@
 #define VM_PFNMAP 2
 #define EHWPOISON 133
 #define READ_ONCE(v) (v)
+#define likely(x) __builtin_expect(!!(x), 1)
+#define unlikely(x) __builtin_expect(!!(x), 0)
+#define __maybe_unused __attribute__((unused))
 #define min_t(t, a, b) ((t)(a) < (t)(b) ? (t)(a) : (t)(b))
 #define offset_in_page(v) ((v) & (PAGE_SIZE - 1))
 #define time_after_eq(a, b) ((long)((a) - (b)) >= 0)
@@ -73,12 +76,12 @@ static unsigned long jiffies = 1;
 static spinlock_t pte_lock;
 static int spin_depth, rcu_depth, slot_refs, get_calls, cache_calls, backend_calls, duplicate_error;
 static int table_lock_calls, replace_table_at;
-static int linear_calls, pte_calls;
+static int linear_calls, pte_calls, mmap_lock_calls, spin_lock_calls;
 static bool hit, missing_device, missing_page;
 static void (*during_wait)(void);
 static u64 clock_value;
 
-static void spin_lock(spinlock_t *p) { assert(!*p); *p = 1; ++spin_depth; }
+static void spin_lock(spinlock_t *p) { assert(!*p); *p = 1; ++spin_depth; ++spin_lock_calls; }
 static void spin_unlock(spinlock_t *p) { assert(*p); *p = 0; --spin_depth; }
 #define spin_lock_irqsave(p, f) do { (f) = 0; spin_lock(p); } while (0)
 #define spin_unlock_irqrestore(p, f) do { (void)(f); spin_unlock(p); } while (0)
@@ -89,7 +92,7 @@ static struct mm_struct *get_mm_by_pid(pid_t pid) {
     if (pid != 42) return NULL;
     mmget(&test_mm); return &test_mm;
 }
-static int mmap_read_lock_killable(struct mm_struct *mm) { assert(!spin_depth); ++mm->mmap_locked; return 0; }
+static int mmap_read_lock_killable(struct mm_struct *mm) { assert(!spin_depth); ++mm->mmap_locked; ++mmap_lock_calls; return 0; }
 static void mmap_read_unlock(struct mm_struct *mm) { assert(!spin_depth); --mm->mmap_locked; }
 static struct vm_area_struct *find_vma(struct mm_struct *mm, unsigned long addr) {
     assert(mm->mmap_locked); return addr < mm->vma.vm_end ? &mm->vma : NULL;
@@ -146,11 +149,11 @@ static pte_t *pte_offset_map_lock_fn(struct mm_struct *mm, pmd_t *pmd, unsigned 
 #define pfn_valid(v) ((v) < 16)
 static int linear_read_physical(phys_addr_t pa, void *out, size_t n) {
     ++linear_calls;
-    assert(spin_depth); memcpy(out, pages[pa >> PAGE_SHIFT].bytes + offset_in_page(pa), n); return 0;
+    assert(spin_depth || rcu_depth); memcpy(out, pages[pa >> PAGE_SHIFT].bytes + offset_in_page(pa), n); return 0;
 }
 static int pte_read_physical(phys_addr_t pa, void *out, size_t n) {
     ++pte_calls;
-    assert(spin_depth); memcpy(out, pages[pa >> PAGE_SHIFT].bytes + offset_in_page(pa), n); return 0;
+    assert(spin_depth || rcu_depth); memcpy(out, pages[pa >> PAGE_SHIFT].bytes + offset_in_page(pa), n); return 0;
 }
 #define memory_copy memcpy
 static u64 ktime_get_ns(void) { return ++clock_value; }
@@ -315,7 +318,7 @@ static void reset(void) {
     }
     hit = true; missing_device = missing_page = false; during_wait = NULL;
     duplicate_error = cache_calls = backend_calls = get_calls = 0;
-    linear_calls = pte_calls = 0;
+    linear_calls = pte_calls = mmap_lock_calls = spin_lock_calls = 0;
     table_lock_calls = replace_table_at = 0;
     memset(&sgame_swap_api, 0, sizeof(sgame_swap_api));
     assert(sgame_swap_init() == 0);
@@ -334,7 +337,13 @@ static void read_cases(unsigned int missing) {
     reset(); make_resident(0, 2);
     assert(sgame_swap_read(&test_mm, TEST_BASE, out, 8) == 8 && out[0] == 2);
     assert(linear_calls == !SGAME_READ_NC && pte_calls == SGAME_READ_NC);
+    assert(!mmap_lock_calls && !spin_lock_calls);
     assert(!cache_calls && !backend_calls); clean();
+    /* Cross-page resident read stays entirely on the lockless RCU fast path. */
+    reset(); make_resident(0, 2); make_resident(1, 5);
+    assert(sgame_swap_read(&test_mm, TEST_NEXT - 876, out, 1752) == 1752);
+    for (int i = 0; i < 1752; ++i) assert(out[i] == (i < 876 ? 2 : 5));
+    assert(!mmap_lock_calls && !spin_lock_calls); clean();
 #if SGAME_SWAP_TABLE
     reset(); test_zero_pfn = 7; make_resident(0, test_zero_pfn); test_mm.ptes[0].val |= 4;
     memset(pages[test_zero_pfn].bytes, 0, PAGE_SIZE);
@@ -393,6 +402,13 @@ static void read_cases(unsigned int missing) {
     assert(sgame_swap_read(mm, TEST_BASE, out, 8) == 8); mmput(mm);
     assert(test_mm.refs == 1); clean();
     assert(sgame_vmem_get_mm(123) == NULL); clean();
+    /* Borrowed mm cache hits take no spinlock or mm_users atomic refcount. */
+    reset();
+    mm = sgame_vmem_borrow_mm(42); assert(mm == &test_mm && get_calls == 1 && mm->refs == 2);
+    spin_lock_calls = 0;
+    other = sgame_vmem_borrow_mm(42); assert(other == &test_mm && get_calls == 1 && mm->refs == 2 && !spin_lock_calls);
+    sgame_vmem_drop_mm(); assert(test_mm.refs == 1);
+    assert(sgame_vmem_borrow_mm(123) == NULL); clean();
 }
 
 int main(void) {
@@ -421,9 +437,12 @@ int main(void) {
 
 #if SGAME_SWAP_FOLIO_ENTRY
     u8 out[8];
+    /* Exercise slow-path PTL table-replacement retry directly (resident fast path skips PTL). */
     reset(); make_resident(0, 2); replace_table_at = 1;
-    assert(sgame_swap_read(&test_mm, TEST_BASE, out, sizeof(out)) == sizeof(out));
-    assert(out[0] == 2 && sgame_swap_stats.retries == 1); clean();
+    assert(mmap_read_lock_killable(&test_mm) == 0);
+    assert(sgame_swap_read_page(&test_mm, &test_mm.vma, TEST_BASE, out, sizeof(out)) == -EAGAIN);
+    assert(sgame_swap_read_page(&test_mm, &test_mm.vma, TEST_BASE, out, sizeof(out)) == 0 && out[0] == 2);
+    mmap_read_unlock(&test_mm); clean();
     reset(); make_swap(0, 3); replace_table_at = 2;
     assert(sgame_swap_read(&test_mm, TEST_BASE, out, sizeof(out)) == sizeof(out));
     assert(out[0] == 3 && sgame_swap_stats.retries == 1 && cache_calls == 2); clean();

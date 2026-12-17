@@ -74,9 +74,11 @@ static int sgame_core_init(int (*connect_fn)(void *), int (*dispatch_fn)(void *)
     if (status < 0)
         ls_log_always_tag("LS", "注册 signal_generate 诊断失败，错误码: %d\n", status);
 
-    /* CPU rendering remains disconnected, matching upstream's lifecycle. */
+    /* Keep the polling dispatcher in SCHED_NORMAL (nice -5) so it never
+     * preempts higher-priority game render/main threads (nice -20/-19) or
+     * SurfaceFlinger/composer (RT 2), while staying ahead of the nice 0 client. */
     sched_set_fifo_low(connect_thread_task);
-    sched_set_fifo(dispatch_thread_task);
+    set_user_nice(dispatch_thread_task, -5);
     wake_up_process(connect_thread_task);
     wake_up_process(dispatch_thread_task);
 
